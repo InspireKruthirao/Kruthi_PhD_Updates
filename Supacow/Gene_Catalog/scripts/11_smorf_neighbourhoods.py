@@ -42,7 +42,7 @@ spec = importlib.util.spec_from_file_location("us_neighbourhoods", US_SCRIPT)
 nb = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nb)
 
-CATALOG = Path("/work/microbiome/users/kruthi/intermediate_results/supacow/Gene_Catalog")
+CATALOG = Path("/mnt/hpccs01/work/microbiome/users/kruthi/intermediate_results/supacow/Gene_Catalog")
 OUT_DIR = CATALOG / "Neighbourhoods"
 SMORF_FILE = CATALOG / "smorfs/COW_100AA_SMORFs_origins.tsv.gz"
 GENE_CATALOG = CATALOG / "COW.ORF.orig.tsv.xz"
