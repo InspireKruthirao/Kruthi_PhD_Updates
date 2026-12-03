@@ -1,0 +1,39 @@
+
+PBS Job 29660905.aqua
+CPU time         : 09:01:37
+Wall time        : 00:52:48
+Mem usage        : 48870080kb
+
+--- Job Runtime Information at 2026-12-03T14:28:06.586590---
+id               : 29660905.aqua
+Job_Name         : predict_570rules
+Job_Owner        : n12228516@aquarius02.ib0.hpc.qut.edu.au
+resources_used   : cput=09:01:37,mem=48870080kb,walltime=00:52:48,ncpus=16,cpupercent=1536,vmem=99857652kb,cpus="40,45,46,47,49,52,53,54,55,56,57,58,59,61,62,63",ngpus=0
+job_state        : 5
+queue            : cpu_batch_exec
+server           : aqua
+Checkpoint       : u
+Error_Path       : aquarius02.ib0.hpc.qut.edu.au:/mnt/hpccs01/home/n12228516/Kruthi_PhD_Updates/Urban_Soil/Pixi_Env/predict_570rules.e29660905
+exec_host2       : cpu1n040.ib0.hpc.qut.edu.au:15002/55*16
+exec_vnode       : (cpu1n040[0]:ncpus=16:mem=104857600kb:ngpus=0:nfpgas=0)
+Join_Path        : oe
+Keep_Files       : n
+mtime            : 2026-12-03T13:35:19
+Output_Path      : aquarius02.ib0.hpc.qut.edu.au:/mnt/hpccs01/home/n12228516/Kruthi_PhD_Updates/Urban_Soil/Pixi_Env/predict_570rules.pbs.log
+Resource_List    : mem=100gb,walltime=08:00:00,ncpus=16,place=free
+schedselect      : 1:ncpus=16:mem=100gb:ngpus=0:nfpgas=0:cpu_id=any:qlist=cpu_batch_exec
+stime            : 2026-12-03T13:35:17
+session_id       : 439500
+substate         : 50
+Variable_List    : PBS_O_HOME=/home/n12228516,PBS_O_LANG=en_US.UTF-8,PBS_O_LOGNAME=n12228516,PBS_O_PATH=/home/n12228516/.local/bin:/home/n12228516/.pixi/bin:/home/n12228516/.pixi/bin:/work/microbiome/users/kruthi/GMSC_MAPPER_urbansoil/cdhit:/path/to/cdhit:/home/n12228516/.local/bin:/home/n12228516/bin:/opt/clmgr/sbin:/opt/clmgr/bin:/opt/sgi/sbin:/opt/sgi/bin:/mnt/weka/pkg/cmr/sw/conda/bin:/mnt/weka/pkg/cmr/sw/conda/condabin:/work/microbiome/sw/zellij:/mnt/hpccs01/work/microbiome/sw/hpc_scripts/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin:/opt/c3/bin:/opt/pbs/bin,PBS_O_MAIL=/var/spool/mail/n12228516,PBS_O_SHELL=/usr/local/qutsh/bin/qutsh,PBS_O_INTERACTIVE_AUTH_METHOD=resvport,PBS_O_HOST=aquarius02.ib0.hpc.qut.edu.au,PBS_O_WORKDIR=/mnt/hpccs01/home/n12228516/Kruthi_PhD_Updates/Urban_Soil/Pixi_Env,PBS_O_SYSTEM=Linux,PBS_O_QUEUE=cpu_batch
+euser            : n12228516
+egroup           : default
+hashname         : 29660905.aqua
+run_count        : 1
+job_kill_delay   : 10
+Exit_status      : 0
+project          : DFAZCB7230
+run_version      : 1
+Submit_Host      : aquarius02.ib0.hpc.qut.edu.au
+Submit_arguments : None
+ctime            : 2026-12-03T13:33:49
