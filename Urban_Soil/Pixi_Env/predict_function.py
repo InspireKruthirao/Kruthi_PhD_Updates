@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
 """
-Predict the COG category of every smORF from its neighbour genes with 570
+Predict the COG category of every smORF from its neighbour genes with 654
 rules, and score each rule on the smORFs whose category is known.
 
     python3 predict_function.py smorf_neighbourhoods.sqlite [--save] [--report]
+                                [--only AU,AW,C027] [--fasta smorfs.faa.gz]
 
 --save    predictions_all_smorfs.tsv (smORF x rule), combinations_results.csv
           (accuracy and coverage per rule), results_by_bin.csv
 --report  report.txt (random forest by confidence; rules compared one setting
           at a time), random_forest_predictions.tsv, one_factor_comparisons.tsv
+--only    run only these groups (letters before the dot, e.g. AU) and/or rule
+          IDs (e.g. C027); IDs stay the same as in the full run
+--fasta   smORF protein sequences (FASTA, may be .gz) for the ESM-2 rules
+          (AU, AV); also read from $SMORF_FASTA. Without it they predict nothing.
+
+The transformer rules (AU, AV, AW) need the pixi environment "transformer"
+(pytorch + transformers; a GPU makes them much faster):
+    pixi run -e transformer python predict_function.py ...
 
 Input (from smorf_neighbourhoods_sqlite.py): one row per smORF with a JSON
 list of occurrences: neighbour genes as [rank, [COG letters]], neighbour_info
@@ -17,6 +26,7 @@ C027/C028 are the original method. Add new rules at the end of build_combination
 """
 
 import contextlib
+import gzip
 import inspect
 import os
 import random
@@ -79,6 +89,7 @@ class Data:
     _left: dict = field(default_factory=dict)
     _voters: dict = field(default_factory=dict)
     _counts: dict = field(default_factory=dict)
+    fasta: str = ""       # smORF protein sequences for the ESM-2 rules
 
     @property
     def n(self):
@@ -1082,19 +1093,24 @@ def predict_proba(model, x, n_cats, rows):
     return p
 
 
-def ml_probabilities(d, name, exclude=(), split="random", drop=(), stack=False):
+def ml_probabilities(d, name, exclude=(), split="random", drop=(), stack=False, esm=None):
     """smORF x category probabilities: each annotated smORF by a model trained
     on the other folds (split "random" / "grouped": halves, "grouped5": 5
     folds), the rest by a model trained on all annotated smORFs. drop:
     "strand" and/or "distance" features. stack: add the neighbour vote
-    (vote_features) of the training smORFs. Cached."""
-    key = ("ml", name, tuple(exclude), split, tuple(drop), stack)
+    (vote_features) of the training smORFs. esm: "only" = the smORF's ESM-2
+    protein embedding instead of the neighbourhood features, "add" = both. Cached."""
+    key = ("ml", name, tuple(exclude), split, tuple(drop), stack, esm)
     if key not in d.cache:
         t = time.time()
         x = ml_features(d)
         if drop:
             gone = sum((FOREST_DROP[f] for f in drop), ())
             x = x[:, [i for i, f in enumerate(feature_names(d)) if not f.endswith(gone)]]
+        if esm == "only":
+            x = esm_features(d)
+        elif esm == "add":
+            x = np.hstack([x, esm_features(d)])
         k = known_matrix(d, exclude)
         fold = folds(d, split)
         n_folds = int(fold.max()) + 1
@@ -1111,8 +1127,8 @@ def ml_probabilities(d, name, exclude=(), split="random", drop=(), stack=False):
                     xs = np.hstack([x, vote_features(d, exclude, voters)])
                 prob += predict_proba(fit_model(name, xs, k, train), xs, d.n_cats, test)
         d.cache[key] = prob
-        print(f"    ({name}{' + vote' if stack else ''} trained {len(runs)} times in {time.time() - t:.1f}s)",
-              flush=True)
+        print(f"    ({name}{' + vote' if stack else ''}{f' + ESM-2 ({esm})' if esm else ''} trained {len(runs)} "
+              f"times in {time.time() - t:.1f}s)", flush=True)
     return d.cache[key]
 
 
@@ -1134,23 +1150,352 @@ def have_sklearn():
         return False
 
 
-def ml_model(d, model="boosting", exclude=(), cutoff=None, split="random", drop=(), stack=False):
+def ml_model(d, model="boosting", exclude=(), cutoff=None, split="random", drop=(), stack=False, esm=None):
     """One model (forest or ML_MODELS); confidence = its probability"""
-    if not have_sklearn():
+    if not have_sklearn() or (esm and not have_esm(d)):
         return always(d)
-    return from_probabilities(d, ml_probabilities(d, model, exclude, split, drop, stack), cutoff)
+    return from_probabilities(d, ml_probabilities(d, model, exclude, split, drop, stack, esm), cutoff)
 
 
 def random_forest(d, exclude=(), cutoff=None, drop=(), split="random", stack=False):
     return ml_model(d, "forest", exclude, cutoff, split, drop, stack)
 
 
-def ml_ensemble(d, models=ENSEMBLE, exclude=(), cutoff=None, split="random", stack=False):
+def ml_ensemble(d, models=ENSEMBLE, exclude=(), cutoff=None, split="random", stack=False, esm=None):
     """Average of the models' probabilities"""
-    if not have_sklearn():
+    if not have_sklearn() or (esm and not have_esm(d)):
         return always(d)
-    return from_probabilities(d, np.mean([ml_probabilities(d, m, exclude, split, stack=stack) for m in models],
-                                         axis=0), cutoff)
+    return from_probabilities(d, np.mean([ml_probabilities(d, m, exclude, split, stack=stack, esm=esm)
+                                          for m in models], axis=0), cutoff)
+
+
+# -------------------------------------------------------- transformers ----
+# B. ESM-2: a protein language model (a transformer pre-trained on millions of
+#    proteins) turns each smORF's amino-acid sequence into a vector; the ML
+#    models above then learn categories from it (rules AU, AV).
+# A. Neighbourhood transformer: each occurrence as a "sentence" of 11 tokens
+#    (5 genes upstream, the smORF, 5 downstream; each gene = COG ID + COG
+#    letters + strand + distance), read by a small transformer trained here;
+#    optionally first pre-trained on all smORFs by guessing hidden COG IDs
+#    (masked language model, no categories used) (rules AW).
+
+ESM_MODEL = os.environ.get("ESM_MODEL", "facebook/esm2_t33_650M_UR50D")
+ESM_DIMS = 128          # the embedding is reduced to this many PCA components
+ESM_BATCH = 256
+TF_SLOTS = 2 * FOREST_POSITIONS + 1  # up5..up1, smORF, down1..down5
+TF_CENTRE = FOREST_POSITIONS
+TF_MAX_OCC = 32         # occurrences per smORF used (random, fixed seed)
+TF_MIN_COG = 5          # COG IDs seen fewer times than this are "unknown"
+TF_MAX_VOCAB = 50_000
+TF_PAD, TF_UNK, TF_NONE, TF_MASK, TF_CLS = range(5)  # special tokens; COG IDs from 5
+TF_DIM, TF_HEADS, TF_LAYERS = 128, 4, 3
+TF_PRETRAIN_EPOCHS, TF_EPOCHS, TF_BATCH, TF_LR = 3, 5, 1024, 3e-4
+
+
+def have_torch():
+    try:
+        import torch  # noqa: F401
+        return True
+    except ImportError:
+        print("  (pytorch not installed: the transformer rules predict nothing; use pixi run -e transformer)",
+              flush=True)
+        return False
+
+
+def torch_device():
+    import torch
+    torch.set_num_threads(cpus())
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    if "device shown" not in torch_device.__dict__:
+        torch_device.__dict__["device shown"] = True
+        print(f"    (transformers run on {dev}{': ' + torch.cuda.get_device_name(0) if dev == 'cuda' else ''})",
+              flush=True)
+    return dev
+
+
+def have_esm(d):
+    if not d.fasta:
+        print("  (no --fasta: the ESM-2 rules predict nothing)", flush=True)
+        return False
+    return have_torch()
+
+
+def smorf_sequences(path, wanted):
+    """{smORF ID: amino acids} for the IDs in wanted (first word of each header)"""
+    seqs, name, parts = {}, None, []
+    with (gzip.open if path.endswith(".gz") else open)(path, "rt") as fh:
+        for line in fh:
+            if line.startswith(">"):
+                if name in wanted:
+                    seqs[name] = "".join(parts).rstrip("*")
+                name, parts = line[1:].split(None, 1)[0], []
+            else:
+                parts.append(line.strip())
+    if name in wanted:
+        seqs[name] = "".join(parts).rstrip("*")
+    return seqs
+
+
+def esm_embeddings(d):
+    """smORF x hidden size: the ESM-2 last layer averaged over the amino acids
+    (zeros if no sequence). Saved to esm_embeddings_<model>.npz in the working
+    directory and reused. Cached."""
+    if "esm" in d.cache:
+        return d.cache["esm"]
+    ids = d.smorfs["smorf_id"].to_list()
+    saved = f"esm_embeddings_{ESM_MODEL.split('/')[-1]}.npz"
+    if os.path.exists(saved):
+        z = np.load(saved)
+        if z["ids"].tolist() == ids:
+            print(f"    (ESM-2 embeddings read from {saved})", flush=True)
+            d.cache["esm"] = z["emb"].astype(np.float32)
+            return d.cache["esm"]
+    import torch
+    from transformers import AutoTokenizer, EsmModel
+    t = time.time()
+    seqs = smorf_sequences(d.fasta, set(ids))
+    print(f"    (sequences found for {len(seqs):,} of {len(ids):,} smORFs in {d.fasta})", flush=True)
+    dev = torch_device()
+    tok = AutoTokenizer.from_pretrained(ESM_MODEL)
+    model = EsmModel.from_pretrained(ESM_MODEL, add_pooling_layer=False).to(dev).eval()
+    if dev == "cuda":
+        model = model.half()
+    emb = np.zeros((d.n, model.config.hidden_size), dtype=np.float32)
+    order = sorted((i for i, s in enumerate(ids) if s in seqs), key=lambda i: len(seqs[ids[i]]))
+    with torch.inference_mode():
+        for b in range(0, len(order), ESM_BATCH):
+            idx = order[b:b + ESM_BATCH]
+            enc = tok([seqs[ids[i]] for i in idx], return_tensors="pt", padding=True).to(dev)
+            h = model(**enc).last_hidden_state.float()
+            m = enc["attention_mask"].clone()
+            m[:, 0] = 0                                                    # <cls>
+            m[torch.arange(len(idx)), enc["attention_mask"].sum(1) - 1] = 0  # <eos>
+            emb[idx] = ((h * m[..., None]).sum(1) / m.sum(1, keepdim=True).clamp(min=1)).cpu().numpy()
+    np.savez(saved, ids=np.array(ids), emb=emb.astype(np.float16))
+    print(f"    (ESM-2 {ESM_MODEL}: {len(order):,} smORFs embedded in {time.time() - t:.1f}s, saved {saved})",
+          flush=True)
+    d.cache["esm"] = emb
+    return emb
+
+
+def esm_features(d):
+    """The embeddings reduced to ESM_DIMS principal components (fitted on all
+    smORFs with a sequence, no categories used); zeros if no sequence. Cached."""
+    if "esm features" not in d.cache:
+        from sklearn.decomposition import PCA
+        emb = esm_embeddings(d)
+        have = emb.any(axis=1)
+        x = np.zeros((d.n, ESM_DIMS), dtype=np.float32)
+        if have.sum() > ESM_DIMS:
+            pca = PCA(n_components=ESM_DIMS, random_state=FOREST_SEED).fit(emb[have])
+            x[have] = pca.transform(emb[have])
+            print(f"    (ESM-2 PCA: {ESM_DIMS} components keep "
+                  f"{pca.explained_variance_ratio_.sum() * 100:.1f}% of the variance)", flush=True)
+        d.cache["esm features"] = x
+    return d.cache["esm features"]
+
+
+def occurrence_tokens(d):
+    """Per occurrence (at most TF_MAX_OCC per smORF): smorf, and per slot the
+    COG ID token, COG letters (split as in the votes) and same strand, log
+    distance, overlap. None without gene information. Cached."""
+    if "tokens" in d.cache:
+        return d.cache["tokens"]
+    if d.info is None:
+        d.cache["tokens"] = None
+        return None
+    t = time.time()
+    info = d.info
+    occ, side = info["occ"], info["side"].astype(np.int64)
+    pos = np.arange(len(occ))
+    grp = occ.astype(np.int64) * 2 + side
+    starts = run_starts(grp)
+    rank = pos - np.repeat(starts, np.diff(np.r_[starts, len(grp)])) + 1  # genes are listed by rank per side
+    use = rank <= FOREST_POSITIONS
+    slot = np.where(side == 1, TF_CENTRE + rank, TF_CENTRE - rank)
+
+    # occurrences kept: at most TF_MAX_OCC per smORF
+    rng = np.random.default_rng(FOREST_SEED)
+    shuffled = rng.permutation(len(d.occ_smorf))
+    by = shuffled[np.argsort(d.occ_smorf[shuffled], kind="stable")]
+    sm = d.occ_smorf[by]
+    first = np.searchsorted(sm, sm)
+    keep_occ = np.sort(by[np.arange(len(by)) - first < TF_MAX_OCC])
+    row_of = np.full(len(d.occ_smorf), -1, dtype=np.int64)
+    row_of[keep_occ] = np.arange(len(keep_occ))
+    use &= row_of[occ] >= 0
+    row = row_of[occ[use]]
+    s = slot[use]
+
+    cogs = info["cog"].to_numpy()
+    counts = Counter(cogs[use].tolist())
+    counts.pop("", None)
+    common = [c for c, n in counts.most_common(TF_MAX_VOCAB) if n >= TF_MIN_COG]
+    vocab = {c: i + 5 for i, c in enumerate(common)}
+    n_rows = len(keep_occ)
+    cog = np.full((n_rows, TF_SLOTS), TF_PAD, dtype=np.int64)
+    cog[:, TF_CENTRE] = TF_CLS
+    cog[row, s] = [TF_NONE if c == "" else vocab.get(c, TF_UNK) for c in cogs[use].tolist()]
+    num = np.zeros((n_rows, TF_SLOTS, 3), dtype=np.float32)
+    num[row, s, 0] = info["same"][use]
+    num[row, s, 1] = np.log1p(np.maximum(info["dist"][use], 0)) / 10
+    num[row, s, 2] = info["gap"][use] < 0
+    letters = np.zeros((n_rows, TF_SLOTS, d.n_cats), dtype=np.float16)
+    ent = d.nb["ent"]
+    ok = use[ent]
+    np.add.at(letters, (row_of[occ[ent[ok]]], slot[ent[ok]], d.nb["code"][ok]), (1 / d.nb["ncat"][ok]).astype(np.float16))
+    d.cache["tokens"] = dict(smorf=d.occ_smorf[keep_occ], cog=cog, num=num, letters=letters, n_vocab=len(vocab) + 5)
+    print(f"    (transformer input: {n_rows:,} occurrences of {len(np.unique(d.occ_smorf[keep_occ])):,} smORFs, "
+          f"{len(vocab):,} COG IDs in the vocabulary, built in {time.time() - t:.1f}s)", flush=True)
+    return d.cache["tokens"]
+
+
+def transformer_class():
+    import torch
+    from torch import nn
+
+    class NeighbourhoodTransformer(nn.Module):
+        def __init__(self, n_vocab, n_cats):
+            super().__init__()
+            self.cog = nn.Embedding(n_vocab, TF_DIM, padding_idx=TF_PAD)
+            self.letters = nn.Linear(n_cats, TF_DIM, bias=False)
+            self.num = nn.Linear(3, TF_DIM)
+            self.pos = nn.Embedding(TF_SLOTS, TF_DIM)
+            layer = nn.TransformerEncoderLayer(TF_DIM, TF_HEADS, 4 * TF_DIM, dropout=0.1, batch_first=True,
+                                               norm_first=True)
+            self.encoder = nn.TransformerEncoder(layer, TF_LAYERS, enable_nested_tensor=False)
+            self.norm = nn.LayerNorm(TF_DIM)
+            self.head = nn.Linear(TF_DIM, n_cats)   # category of the smORF
+            self.mlm = nn.Linear(TF_DIM, n_vocab)   # hidden COG ID (pre-training)
+
+        def forward(self, cog, letters, num):
+            x = self.cog(cog) + self.letters(letters) + self.num(num) + self.pos.weight
+            return self.norm(self.encoder(x, src_key_padding_mask=cog == TF_PAD))
+
+    return NeighbourhoodTransformer
+
+
+def tf_batch(tok, rows, dev):
+    import torch
+    return (torch.from_numpy(tok["cog"][rows]).to(dev), torch.from_numpy(tok["letters"][rows].astype(np.float32)).to(dev),
+            torch.from_numpy(tok["num"][rows]).to(dev))
+
+
+def tf_pretrained(d):
+    """State of a transformer pre-trained on all occurrences by guessing 15%
+    hidden neighbour genes' COG IDs (their letters hidden too). No categories
+    are used, so no test smORF's answer is seen. Cached."""
+    if "tf pretrained" in d.cache:
+        return d.cache["tf pretrained"]
+    import torch
+    tok, dev = occurrence_tokens(d), torch_device()
+    torch.manual_seed(FOREST_SEED)
+    model = transformer_class()(tok["n_vocab"], d.n_cats).to(dev)
+    opt = torch.optim.AdamW(model.parameters(), lr=TF_LR, weight_decay=0.01)
+    rng = np.random.default_rng(FOREST_SEED)
+    t = time.time()
+    model.train()
+    for epoch in range(TF_PRETRAIN_EPOCHS):
+        total, n = 0.0, 0
+        order = rng.permutation(len(tok["cog"]))
+        for b in range(0, len(order), TF_BATCH):
+            cog, letters, num = tf_batch(tok, order[b:b + TF_BATCH], dev)
+            hide = (torch.rand(cog.shape, device=dev) < 0.15) & (cog > TF_CLS)
+            if not hide.any():
+                continue
+            target = cog[hide]
+            cog = cog.masked_fill(hide, TF_MASK)
+            letters = letters.masked_fill(hide[..., None], 0)
+            loss = nn_functional().cross_entropy(model.mlm(model(cog, letters, num)[hide]), target)
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            total, n = total + loss.item(), n + 1
+        print(f"    (pre-training epoch {epoch + 1}/{TF_PRETRAIN_EPOCHS}: loss {total / max(n, 1):.3f}, "
+              f"{time.time() - t:.0f}s)", flush=True)
+    d.cache["tf pretrained"] = {k: v.detach().clone() for k, v in model.state_dict().items()}
+    return d.cache["tf pretrained"]
+
+
+def nn_functional():
+    import torch.nn.functional as F
+    return F
+
+
+def tf_fit_predict(d, tok, k, train, test, allowed, pretrained, dev):
+    """Fine-tune on the occurrences of the train smORFs (each smORF weighs 1,
+    shared by its occurrences; target = its known categories, equal shares);
+    return test smORFs x categories (mean over their occurrences)"""
+    import torch
+    F = nn_functional()
+    torch.manual_seed(FOREST_SEED)
+    model = transformer_class()(tok["n_vocab"], d.n_cats).to(dev)
+    if pretrained is not None:
+        model.load_state_dict(pretrained)
+    opt = torch.optim.AdamW(model.parameters(), lr=TF_LR, weight_decay=0.01)
+    block = torch.from_numpy(~allowed).to(dev)
+    in_train = np.zeros(d.n, dtype=bool)
+    in_train[train[k[train].any(axis=1)]] = True
+    rows = np.flatnonzero(in_train[tok["smorf"]])
+    n_occ = np.bincount(tok["smorf"][rows], minlength=d.n)
+    target = k.astype(np.float32) / np.maximum(k.sum(axis=1, keepdims=True), 1)
+    rng = np.random.default_rng(FOREST_SEED)
+    model.train()
+    for _ in range(TF_EPOCHS):
+        order = rows[rng.permutation(len(rows))]
+        for b in range(0, len(order), TF_BATCH):
+            r = order[b:b + TF_BATCH]
+            sm = tok["smorf"][r]
+            logits = model.head(model(*tf_batch(tok, r, dev))[:, TF_CENTRE]).masked_fill(block, -1e4)
+            y = torch.from_numpy(target[sm]).to(dev)
+            w = torch.from_numpy((1.0 / n_occ[sm]).astype(np.float32)).to(dev)
+            loss = (-(y * F.log_softmax(logits, dim=1)).sum(1) * w).sum() / w.sum()
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+    model.eval()
+    in_test = np.zeros(d.n, dtype=bool)
+    in_test[test] = True
+    rows = np.flatnonzero(in_test[tok["smorf"]])
+    prob = np.zeros((d.n, d.n_cats))
+    with torch.inference_mode():
+        for b in range(0, len(rows), 8 * TF_BATCH):
+            r = rows[b:b + 8 * TF_BATCH]
+            logits = model.head(model(*tf_batch(tok, r, dev))[:, TF_CENTRE]).masked_fill(block, -1e4)
+            np.add.at(prob, tok["smorf"][r], F.softmax(logits.float(), dim=1).cpu().numpy())
+    return prob / np.maximum(np.bincount(tok["smorf"][rows], minlength=d.n), 1)[:, None]
+
+
+def tf_probabilities(d, exclude=(), split="grouped5", pretrain=True):
+    """smORF x category, as ml_probabilities: each fold by a transformer
+    fine-tuned on the other folds, unannotated smORFs by one fine-tuned on
+    all annotated smORFs. Excluded categories are never predicted. Cached."""
+    key = ("tf", tuple(exclude), split, pretrain)
+    if key not in d.cache:
+        t = time.time()
+        tok, dev = occurrence_tokens(d), torch_device()
+        pretrained = tf_pretrained(d) if pretrain else None
+        k = known_matrix(d, exclude)
+        allowed = ~d.excluded(np.arange(d.n_cats), exclude)
+        fold = folds(d, split)
+        parts = [np.flatnonzero(fold == f) for f in range(int(fold.max()) + 1)]
+        runs = [(np.concatenate(parts[:f] + parts[f + 1:]), parts[f]) for f in range(len(parts))]
+        runs.append((np.concatenate(parts), np.flatnonzero(fold < 0)))
+        prob = np.zeros((d.n, d.n_cats))
+        for train, test in runs:
+            if len(train) and len(test):
+                prob += tf_fit_predict(d, tok, k, train, test, allowed, pretrained, dev)
+        d.cache[key] = prob
+        print(f"    (transformer{' (pre-trained)' if pretrain else ''} fine-tuned {len(runs)} times in "
+              f"{time.time() - t:.1f}s)", flush=True)
+    return d.cache[key]
+
+
+def neighbourhood_transformer(d, exclude=(), cutoff=None, split="grouped5", pretrain=True):
+    """Category with the highest mean probability; confidence = that probability"""
+    if not have_torch() or occurrence_tokens(d) is None:
+        return always(d)
+    return from_probabilities(d, tf_probabilities(d, exclude, split, pretrain), cutoff)
 
 
 # ------------------------------------------------------------ the rules ----
@@ -1418,6 +1763,27 @@ def build_combinations(d):
             for cut in CUTS:
                 both(group, f"{text} on COG letters, strand and distance of 5 genes per side{extra}, {FOLD5}"
                      f"{need(cut)}", fn, **s, cutoff=cut, split="grouped5", stack=stack)
+    # AU. the smORF's own protein sequence only: ESM-2 embedding, no neighbours (36)
+    esm_text = f"the smORF's ESM-2 protein embedding ({ESM_MODEL.split('/')[-1]}, {ESM_DIMS} PCA components)"
+    for model in ("logistic", "extra_trees", "mlp"):
+        for cut in CUTS:
+            both("AU. Protein language model (ESM-2)", f"{ML_MODELS[model]} on {esm_text}, no neighbours, "
+                 f"{FOLD5}{need(cut)}", ml_model, model=model, cutoff=cut, split="grouped5", esm="only")
+    # AV. AT (stacked) plus the ESM-2 embedding (24)
+    for model, text in (("extra_trees", ML_MODELS["extra_trees"]), ("ensemble", ENSEMBLE_TEXT)):
+        fn, s = (ml_ensemble, {}) if model == "ensemble" else (ml_model, {"model": model})
+        for cut in CUTS:
+            both("AV. Stacked + ESM-2, grouped 5-fold", f"{text} on COG letters, strand and distance of 5 genes "
+                 f"per side{STACK_TEXT} plus {esm_text}, {FOLD5}{need(cut)}", fn, **s, cutoff=cut,
+                 split="grouped5", stack=True, esm="add")
+    # AW. neighbourhood transformer, with and without pre-training (24)
+    for pretrain, text in ((True, "pre-trained on all smORFs by guessing hidden COG IDs, then fine-tuned"),
+                           (False, "trained from scratch")):
+        for cut in CUTS:
+            both("AW. Neighbourhood transformer", f"transformer ({TF_LAYERS} layers) reading each occurrence as "
+                 f"11 tokens (5 genes per side: COG ID, COG letters, strand, distance), {text}, mean over "
+                 f"occurrences, {FOLD5}{need(cut)}", neighbourhood_transformer, cutoff=cut, split="grouped5",
+                 pretrain=pretrain)
     return combos
 
 
@@ -1488,8 +1854,9 @@ def evaluate(d, combos, preds, pcts, save=True):
     for r in ranked:
         print(f"  {r['Accuracy rank']:>4}  {r['ID']}  {r['Accuracy (%)']:>7}%  {r[cov]:>7}%  "
               f"{r['Evaluated (n)']:>9,}  {r['Group']}: {r['Rule']}")
-    orig = next(r for r in rows if "ORIGINAL" in r["Rule"] and "all categories" in r["Rule"])
-    print(f"\nOriginal method ({orig['ID']}): accuracy {orig['Accuracy (%)']}%  coverage {orig[cov]}%")
+    orig = next((r for r in rows if "ORIGINAL" in r["Rule"] and "all categories" in r["Rule"]), None)
+    if orig:
+        print(f"\nOriginal method ({orig['ID']}): accuracy {orig['Accuracy (%)']}%  coverage {orig[cov]}%")
     return rows
 
 
@@ -1606,15 +1973,36 @@ def report(d, combos, rows):
     print("\n" + "\n".join(out[:40]) + "\n  ... (all in report.txt)", flush=True)
 
 
+def option(argv, name):
+    """Value after name (removed from argv), or None"""
+    if name not in argv:
+        return None
+    i = argv.index(name)
+    if i + 1 >= len(argv):
+        sys.exit(f"{name} needs a value\n{__doc__}")
+    value = argv[i + 1]
+    del argv[i:i + 2]
+    return value
+
+
 def main():
-    args = [a for a in sys.argv[1:] if a not in ("--save", "--report")]
-    save, with_report = "--save" in sys.argv, "--report" in sys.argv
+    argv = sys.argv[1:]
+    only, fasta = option(argv, "--only"), option(argv, "--fasta") or os.environ.get("SMORF_FASTA", "")
+    args = [a for a in argv if a not in ("--save", "--report")]
+    save, with_report = "--save" in argv, "--report" in argv
     if len(args) != 1:
         sys.exit(__doc__)
     t0 = time.time()
     d = load_db(args[0])
+    d.fasta = fasta
     print(f"Loaded {d.n:,} smORFs in {time.time() - t0:.1f}s", flush=True)
     combos = build_combinations(d)
+    if only:
+        wanted = {w.strip() for w in only.split(",") if w.strip()}
+        combos = [c for c in combos if c["id"] in wanted or c["group"].split(".")[0] in wanted]
+        if not combos:
+            sys.exit(f"--only {only}: no such groups or rules")
+        print(f"--only {only}: {len(combos)} rules", flush=True)
     print(f"\nPART 1 - PREDICT: {len(combos)} rules on all smORFs", flush=True)
     preds, pcts = predict(d, combos, save)
     print("\nPART 2 - EVALUATE: annotated smORFs only", flush=True)

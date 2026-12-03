@@ -26,3 +26,19 @@ voyager = ">=2.1"
 
 [target.win-64.dependencies]
 voyager = ">=2.1"
+
+# Transformer rules (AU, AV, AW in predict_function.py): pytorch + Hugging Face
+# transformers (ESM-2). Linux only; GPU build of pytorch (runs on CPU too).
+#     pixi run -e transformer python predict_function.py ...
+[feature.transformer]
+platforms = ["linux-64"]
+
+[feature.transformer.system-requirements]
+cuda = "12"
+
+[feature.transformer.dependencies]
+pytorch-gpu = ">=2.4"
+transformers = ">=4.44"
+
+[environments]
+transformer = ["transformer"]

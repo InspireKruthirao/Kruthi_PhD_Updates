@@ -1,0 +1,36 @@
+#!/bin/bash
+# Runs only the new transformer rules of predict_function.py, plus the original
+# method (C027/C028) and the best earlier stacked models (C559/C570) to compare:
+#   AU  ESM-2 protein language model on the smORF's own sequence (no neighbours)
+#   AV  stacked model (as AT) plus the ESM-2 embedding
+#   AW  neighbourhood transformer (with and without pre-training)
+# Submit from your own terminal (it needs /work):  qsub run_transformer_rules.pbs
+# Results: transformer_run/ (combinations_results.csv, results_by_bin.csv,
+# predictions_all_smorfs.tsv, predict_transformers.log, esm_embeddings_*.npz)
+#PBS -N predict_transformers
+#PBS -P DFAZCB7230
+#PBS -q gpu_batch_exec
+#PBS -l select=1:ncpus=16:mem=100gb:ngpus=1
+#PBS -l walltime=12:00:00
+#PBS -m n
+#PBS -j oe
+#PBS -o /mnt/hpccs01/home/n12228516/Kruthi_PhD_Updates/Urban_Soil/Pixi_Env/transformer_run/predict_transformers.pbs.log
+
+set -eo pipefail
+ENV=/mnt/hpccs01/home/n12228516/Kruthi_PhD_Updates/Urban_Soil/Pixi_Env
+DB=/work/microbiome/users/kruthi/intermediate_results/urban_soil/Neighbourhood_Analysis_SQL/smorf_neighbourhoods.sqlite
+FASTA=/work/microbiome/users/kruthi/GMSC_MAPPER_urbansoil/UrbanSoil_SMORF_resource/UrbanSoil_100AA_SMORFs_sequences.faa.gz
+OUT=$ENV/transformer_run
+
+# eResearch rule: read databases from the node's local disk, not /work
+cp "$DB" "$FASTA" "$TMPDIR/"
+export HF_HOME=$TMPDIR/huggingface   # ESM-2 weights (~2.5 GB) downloaded here
+export PIXI_CACHE_DIR=$TMPDIR/pixi-cache
+
+mkdir -p "$OUT"
+cd "$OUT"
+nvidia-smi || true
+/home/n12228516/.pixi/bin/pixi run --manifest-path "$ENV/pixi.toml" -e transformer \
+    python "$ENV/predict_function.py" "$TMPDIR/$(basename "$DB")" --save \
+    --only AU,AV,AW,C027,C028,C559,C570 --fasta "$TMPDIR/$(basename "$FASTA")" \
+    > predict_transformers.log 2>&1
