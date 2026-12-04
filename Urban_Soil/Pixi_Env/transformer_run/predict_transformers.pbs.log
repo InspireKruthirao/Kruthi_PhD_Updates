@@ -1,0 +1,60 @@
+Fri Dec  4 10:27:22 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 620.70.06              KMD Version: 620.70.06     CUDA UMD Version: 13.5     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA A100-SXM4-40GB          On  |   00000000:CB:00.0 Off |                    0 |
+| N/A   31C    P0             58W /  400W |       0MiB /  40960MiB |      0%      Default |
+|                                         |                        |             Disabled |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+
+
+PBS Job 29718220.aqua
+CPU time         : 05:56:21
+Wall time        : 01:00:15
+Mem usage        : 10073180kb
+
+--- Job Runtime Information at 2026-12-04T11:26:20.684536---
+id               : 29718220.aqua
+Job_Name         : predict_transformers
+Job_Owner        : n12228516@aquarius02.ib0.hpc.qut.edu.au
+resources_used   : cput=05:56:21,mem=10073180kb,walltime=01:00:15,ncpus=16,cpupercent=1436,vmem=91045112kb,cpus="64,65,66,67,68,69,70,71,75,76,77,78,79,80,81,82",ngpus=0,gpu_usage="gpu0n005(cuda.7.usagePerc=31.8%, cuda.7.memUsagePerc=96.1%)"
+job_state        : 5
+queue            : gpu_batch_exec
+server           : aqua
+devices          : /dev/nvidia4
+Checkpoint       : u
+Error_Path       : aquarius02.ib0.hpc.qut.edu.au:/mnt/hpccs01/home/n12228516/Kruthi_PhD_Updates/Urban_Soil/Pixi_Env/predict_transformers.e29718220
+exec_host2       : gpu0n005.ib0.hpc.qut.edu.au:15002/3*16
+exec_vnode       : (gpu0n005[1]:ncpus=16:mem=104857600kb:ngpus=1:nfpgas=0)
+Join_Path        : oe
+Keep_Files       : n
+mtime            : 2026-12-04T10:25:55
+Output_Path      : aquarius02.ib0.hpc.qut.edu.au:/mnt/hpccs01/home/n12228516/Kruthi_PhD_Updates/Urban_Soil/Pixi_Env/transformer_run/predict_transformers.pbs.log
+Resource_List    : mem=100gb,walltime=12:00:00,ncpus=16,place=free
+schedselect      : 1:ncpus=16:mem=100gb:ngpus=1:nfpgas=0:cpu_id=any:qlist=gpu_batch_exec
+stime            : 2026-12-04T10:24:52
+session_id       : 1284285
+substate         : 50
+Variable_List    : PBS_O_HOME=/home/n12228516,PBS_O_LANG=en_US.UTF-8,PBS_O_LOGNAME=n12228516,PBS_O_PATH=/home/n12228516/.local/bin:/home/n12228516/.pixi/bin:/home/n12228516/.pixi/bin:/work/microbiome/users/kruthi/GMSC_MAPPER_urbansoil/cdhit:/path/to/cdhit:/home/n12228516/.local/bin:/home/n12228516/bin:/opt/clmgr/sbin:/opt/clmgr/bin:/opt/sgi/sbin:/opt/sgi/bin:/mnt/weka/pkg/cmr/sw/conda/bin:/mnt/weka/pkg/cmr/sw/conda/condabin:/work/microbiome/sw/zellij:/mnt/hpccs01/work/microbiome/sw/hpc_scripts/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin:/opt/c3/bin:/opt/pbs/bin,PBS_O_MAIL=/var/spool/mail/n12228516,PBS_O_SHELL=/usr/local/qutsh/bin/qutsh,PBS_O_INTERACTIVE_AUTH_METHOD=resvport,PBS_O_HOST=aquarius02.ib0.hpc.qut.edu.au,PBS_O_WORKDIR=/mnt/hpccs01/home/n12228516/Kruthi_PhD_Updates/Urban_Soil/Pixi_Env,PBS_O_SYSTEM=Linux,PBS_O_QUEUE=gpu_batch
+euser            : n12228516
+egroup           : default
+hashname         : 29718220.aqua
+run_count        : 1
+job_kill_delay   : 10
+Exit_status      : 0
+project          : DFAZCB7230
+run_version      : 1
+Submit_Host      : aquarius02.ib0.hpc.qut.edu.au
+Submit_arguments : run_transformer_rules.pbs 
+ctime            : 2026-12-04T10:23:58
