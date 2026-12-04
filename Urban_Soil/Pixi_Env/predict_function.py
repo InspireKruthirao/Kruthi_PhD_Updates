@@ -14,6 +14,10 @@ rules, and score each rule on the smORFs whose category is known.
           IDs (e.g. C027); IDs stay the same as in the full run
 --fasta   smORF protein sequences (FASTA, may be .gz) for the ESM-2 rules
           (AU, AV); also read from $SMORF_FASTA. Without it they predict nothing.
+--clusters  MMseqs2 cluster TSV (representative, member; cluster_smorf_sequences.sh):
+          the grouped 5-fold split (rules AR-AW) keeps each sequence cluster in
+          one fold instead of each group of related neighbourhoods, so no smORF
+          is tested against a similar sequence it was trained on
 
 The transformer rules (AU, AV, AW) need the pixi environment "transformer"
 (pytorch + transformers; a GPU makes them much faster):
@@ -90,6 +94,7 @@ class Data:
     _voters: dict = field(default_factory=dict)
     _counts: dict = field(default_factory=dict)
     fasta: str = ""       # smORF protein sequences for the ESM-2 rules
+    clusters: str = ""    # MMseqs2 cluster TSV: grouped 5-fold also keeps these together
 
     @property
     def n(self):
@@ -971,6 +976,20 @@ def grouped_halves(d, min_sim=GROUP_SIM):
     return d.cache[key]
 
 
+def sequence_clusters(d):
+    """Sequence cluster per smORF from d.clusters (MMseqs2 TSV: representative,
+    member); smORFs not listed get a cluster of their own. Cached."""
+    if "seq clusters" not in d.cache:
+        tsv = pl.read_csv(d.clusters, separator="\t", has_header=False, new_columns=["rep", "member"])
+        idx = d.smorfs.select("smorf_id", "smorf").join(tsv, left_on="smorf_id", right_on="member", how="left",
+                                                        maintain_order="left")
+        rep = idx["rep"].fill_null(idx["smorf_id"])
+        d.cache["seq clusters"] = rep.cast(pl.Categorical).to_physical().to_numpy().astype(np.int64)
+        print(f"    (sequence clusters from {d.clusters}: {idx['rep'].is_not_null().sum():,} of {d.n:,} smORFs "
+              f"listed, {rep.n_unique():,} clusters)", flush=True)
+    return d.cache["seq clusters"]
+
+
 def folds(d, split):
     """Fold per smORF (-1: not annotated). "random" / "grouped": the two
     halves above; "grouped5": N_FOLDS folds of whole related groups. Cached."""
@@ -982,7 +1001,10 @@ def folds(d, split):
             fold[a], fold[b] = 0, 1
         elif split == "grouped5":
             annotated = np.flatnonzero(d.smorfs["annotated"].to_numpy())
-            ids, inv, size = np.unique(related_groups(d)[annotated], return_inverse=True, return_counts=True)
+            # --clusters: folds of whole sequence clusters instead (merging them with
+            # the related groups chains 72% of annotated Urban Soil smORFs into one group)
+            groups = sequence_clusters(d) if d.clusters else related_groups(d)
+            ids, inv, size = np.unique(groups[annotated], return_inverse=True, return_counts=True)
             order = list(range(len(ids)))
             random.Random(FOREST_SEED).shuffle(order)
             order = np.array(order, dtype=np.int64)
@@ -1988,13 +2010,14 @@ def option(argv, name):
 def main():
     argv = sys.argv[1:]
     only, fasta = option(argv, "--only"), option(argv, "--fasta") or os.environ.get("SMORF_FASTA", "")
+    clusters = option(argv, "--clusters") or ""
     args = [a for a in argv if a not in ("--save", "--report")]
     save, with_report = "--save" in argv, "--report" in argv
     if len(args) != 1:
         sys.exit(__doc__)
     t0 = time.time()
     d = load_db(args[0])
-    d.fasta = fasta
+    d.fasta, d.clusters = fasta, clusters
     print(f"Loaded {d.n:,} smORFs in {time.time() - t0:.1f}s", flush=True)
     combos = build_combinations(d)
     if only:

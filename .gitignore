@@ -4,3 +4,4 @@ __pycache__/
 Urban_Soil/Pixi_Env/predictions_all_smorfs.tsv
 Urban_Soil/Pixi_Env/transformer_run/predictions_all_smorfs.tsv
 *.npz
+Urban_Soil/Pixi_Env/transformer_run_seqgroup/predictions_all_smorfs.tsv
