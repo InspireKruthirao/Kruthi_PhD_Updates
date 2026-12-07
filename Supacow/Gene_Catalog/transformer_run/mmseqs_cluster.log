@@ -1,0 +1,578 @@
+Create directory /tmp/pbs.29927902.aqua/seqclust/tmp
+easy-cluster /tmp/pbs.29927902.aqua/seqclust/smorfs.faa.gz /tmp/pbs.29927902.aqua/seqclust/clu /tmp/pbs.29927902.aqua/seqclust/tmp --min-seq-id 0.5 -c 0.8 --cov-mode 0 -s 7.5 --threads 8 
+
+MMseqs Version:                     	17.b804f
+Substitution matrix                 	aa:blosum62.out,nucl:nucleotide.out
+Seed substitution matrix            	aa:VTML80.out,nucl:nucleotide.out
+Sensitivity                         	7.5
+k-mer length                        	0
+Target search mode                  	0
+k-score                             	seq:2147483647,prof:2147483647
+Alphabet size                       	aa:21,nucl:5
+Max sequence length                 	65535
+Max results per query               	20
+Split database                      	0
+Split mode                          	2
+Split memory limit                  	0
+Coverage threshold                  	0.8
+Coverage mode                       	0
+Compositional bias                  	1
+Compositional bias                  	1
+Diagonal scoring                    	true
+Exact k-mer matching                	0
+Mask residues                       	1
+Mask residues probability           	0.9
+Mask lower case residues            	0
+Mask lower letter repeating N times 	0
+Minimum diagonal score              	15
+Selected taxa                       	
+Include identical seq. id.          	false
+Spaced k-mers                       	1
+Preload mode                        	0
+Pseudo count a                      	substitution:1.100,context:1.400
+Pseudo count b                      	substitution:4.100,context:5.800
+Spaced k-mer pattern                	
+Local temporary path                	
+Threads                             	8
+Compressed                          	0
+Verbosity                           	3
+Add backtrace                       	false
+Alignment mode                      	3
+Alignment mode                      	0
+Allow wrapped scoring               	false
+E-value threshold                   	0.001
+Seq. id. threshold                  	0.5
+Min alignment length                	0
+Seq. id. mode                       	0
+Alternative alignments              	0
+Max reject                          	2147483647
+Max accept                          	2147483647
+Score bias                          	0
+Realign hits                        	false
+Realign score bias                  	-0.2
+Realign max seqs                    	2147483647
+Correlation score weight            	0
+Gap open cost                       	aa:11,nucl:5
+Gap extension cost                  	aa:1,nucl:2
+Zdrop                               	40
+Rescore mode                        	0
+Remove hits by seq. id. and coverage	false
+Sort results                        	0
+Cluster mode                        	0
+Max connected component depth       	1000
+Similarity type                     	2
+Weight file name                    	
+Cluster Weight threshold            	0.9
+Single step clustering              	false
+Cascaded clustering steps           	3
+Cluster reassign                    	false
+Remove temporary files              	true
+Force restart with latest tmp       	false
+MPI runner                          	
+k-mers per sequence                 	21
+Scale k-mers per sequence           	aa:0.000,nucl:0.200
+Adjust k-mer length                 	false
+Shift hash                          	67
+Include only extendable             	false
+Skip repeating k-mers               	false
+Database type                       	0
+Shuffle input database              	true
+Createdb mode                       	1
+Write lookup file                   	0
+Offset of numeric ids               	0
+
+createdb /tmp/pbs.29927902.aqua/seqclust/smorfs.faa.gz /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input --dbtype 0 --shuffle 1 --createdb-mode 1 --write-lookup 0 --id-offset 0 --compressed 0 -v 3 
+
+Shuffle database cannot be combined with --createdb-mode 0
+We recompute with --shuffle 0
+Converting sequences
+Only uncompressed fasta files can be used with --createdb-mode 0
+We recompute with --createdb-mode 1
+Time for merging to input_h: 0h 0m 0s 1ms
+Time for merging to input: 0h 0m 0s 1ms
+[============================================
+Time for merging to input_h: 0h 0m 0s 9ms
+Time for merging to input: 0h 0m 0s 13ms
+Database type: Aminoacid
+Time for processing: 0h 0m 0s 398ms
+Create directory /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp
+cluster /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp -s 7.5 --max-seqs 20 -c 0.8 --cov-mode 0 --spaced-kmer-mode 1 --threads 8 --alignment-mode 3 -e 0.001 --min-seq-id 0.5 --remove-tmp-files 1 
+
+Set cluster mode SET COVER
+Set cluster iterations to 3
+linclust /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust --cluster-mode 0 --max-iterations 1000 --similarity-type 2 --threads 8 --compressed 0 -v 3 --cluster-weight-threshold 0.9 --sub-mat 'aa:blosum62.out,nucl:nucleotide.out' -a 0 --alignment-mode 3 --alignment-output-mode 0 --wrapped-scoring 0 -e 0.001 --min-seq-id 0.5 --min-aln-len 0 --seq-id-mode 0 --alt-ali 0 -c 0.8 --cov-mode 0 --max-seq-len 65535 --comp-bias-corr 1 --comp-bias-corr-scale 1 --max-rejected 2147483647 --max-accept 2147483647 --add-self-matches 0 --db-load-mode 0 --pca substitution:1.100,context:1.400 --pcb substitution:4.100,context:5.800 --score-bias 0 --realign 0 --realign-score-bias -0.2 --realign-max-seqs 2147483647 --corr-score-weight 0 --gap-open aa:11,nucl:5 --gap-extend aa:1,nucl:2 --zdrop 40 --alph-size aa:13,nucl:5 --kmer-per-seq 21 --spaced-kmer-mode 1 --kmer-per-seq-scale aa:0.000,nucl:0.200 --adjust-kmer-len 0 --mask 0 --mask-prob 0.9 --mask-lower-case 0 --mask-n-repeat 0 -k 0 --hash-shift 67 --split-memory-limit 0 --include-only-extendable 0 --ignore-multi-kmer 0 --rescore-mode 0 --filter-hits 0 --sort-results 0 --remove-tmp-files 1 --force-reuse 0 
+
+kmermatcher /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref --sub-mat 'aa:blosum62.out,nucl:nucleotide.out' --alph-size aa:13,nucl:5 --min-seq-id 0.5 --kmer-per-seq 21 --spaced-kmer-mode 1 --kmer-per-seq-scale aa:0.000,nucl:0.200 --adjust-kmer-len 0 --mask 0 --mask-prob 0.9 --mask-lower-case 0 --mask-n-repeat 0 --cov-mode 0 -k 0 -c 0.8 --max-seq-len 65535 --hash-shift 67 --split-memory-limit 0 --include-only-extendable 0 --ignore-multi-kmer 0 --threads 8 --compressed 0 -v 3 --cluster-weight-threshold 0.9 
+
+kmermatcher /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref --sub-mat 'aa:blosum62.out,nucl:nucleotide.out' --alph-size aa:13,nucl:5 --min-seq-id 0.5 --kmer-per-seq 21 --spaced-kmer-mode 1 --kmer-per-seq-scale aa:0.000,nucl:0.200 --adjust-kmer-len 0 --mask 0 --mask-prob 0.9 --mask-lower-case 0 --mask-n-repeat 0 --cov-mode 0 -k 0 -c 0.8 --max-seq-len 65535 --hash-shift 67 --split-memory-limit 0 --include-only-extendable 0 --ignore-multi-kmer 0 --threads 8 --compressed 0 -v 3 --cluster-weight-threshold 0.9 
+
+Database size: 445401 type: Aminoacid
+Reduced amino acid alphabet: (A S T) (C) (D B N) (E Q Z) (F Y) (G) (H) (I V) (K R) (L J M) (P) (W) (X) 
+
+Generate k-mers list for 1 split
+[=================================================================] 445.40K 0s 316ms
+Sort kmer 0h 0m 0s 329ms
+Sort by rep. sequence 0h 0m 0s 135ms
+Time for fill: 0h 0m 0s 46ms
+Time for merging to pref: 0h 0m 0s 8ms
+Time for processing: 0h 0m 1s 253ms
+rescorediagonal /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref_rescore1 --sub-mat 'aa:blosum62.out,nucl:nucleotide.out' --rescore-mode 0 --wrapped-scoring 0 --filter-hits 0 -e 0.001 -c 0.8 -a 0 --cov-mode 0 --min-seq-id 0.5 --min-aln-len 0 --seq-id-mode 0 --add-self-matches 0 --sort-results 0 --db-load-mode 0 --threads 8 --compressed 0 -v 3 
+
+[=================================================================] 445.40K 0s 125ms
+Time for merging to pref_rescore1: 0h 0m 0s 204ms
+Time for processing: 0h 0m 0s 726ms
+clust /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref_rescore1 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pre_clust --cluster-mode 0 --max-iterations 1000 --similarity-type 2 --threads 8 --compressed 0 -v 3 --cluster-weight-threshold 0.9 
+
+Clustering mode: Set Cover
+[=================================================================] 445.40K 0s 79ms
+Sort entries
+Find missing connections
+Found 611126 new connections.
+Reconstruct initial order
+[=================================================================] 445.40K 0s 78ms
+Add missing connections
+[=================================================================] 445.40K 0s 22ms
+
+Time for read in: 0h 0m 0s 347ms
+Total time: 0h 0m 0s 569ms
+
+Size of the sequence database: 445401
+Size of the alignment database: 445401
+Number of clusters: 245634
+
+Writing results 0h 0m 0s 23ms
+Time for merging to pre_clust: 0h 0m 0s 6ms
+Time for processing: 0h 0m 0s 809ms
+createsubdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/order_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/input_step_redundancy -v 3 --subdb-mode 1 
+
+Time for merging to input_step_redundancy: 0h 0m 0s 4ms
+Time for processing: 0h 0m 0s 50ms
+createsubdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/order_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref_filter1 -v 3 --subdb-mode 1 
+
+Time for merging to pref_filter1: 0h 0m 0s 5ms
+Time for processing: 0h 0m 0s 94ms
+filterdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref_filter1 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref_filter2 --filter-file /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/order_redundancy --threads 8 --compressed 0 -v 3 
+
+Filtering using file(s)
+[=================================================================] 245.63K 0s 57ms
+Time for merging to pref_filter2: 0h 0m 0s 177ms
+Time for processing: 0h 0m 0s 617ms
+rescorediagonal /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/input_step_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/input_step_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref_filter2 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref_rescore2 --sub-mat 'aa:blosum62.out,nucl:nucleotide.out' --rescore-mode 1 --wrapped-scoring 0 --filter-hits 1 -e 0.001 -c 0.8 -a 0 --cov-mode 0 --min-seq-id 0.5 --min-aln-len 0 --seq-id-mode 0 --add-self-matches 0 --sort-results 0 --db-load-mode 0 --threads 8 --compressed 0 -v 3 
+
+[=================================================================] 245.63K 0s 50ms
+Time for merging to pref_rescore2: 0h 0m 0s 106ms
+Time for processing: 0h 0m 0s 378ms
+align /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/input_step_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/input_step_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref_rescore2 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/aln --sub-mat 'aa:blosum62.out,nucl:nucleotide.out' -a 0 --alignment-mode 3 --alignment-output-mode 0 --wrapped-scoring 0 -e 0.001 --min-seq-id 0.5 --min-aln-len 0 --seq-id-mode 0 --alt-ali 0 -c 0.8 --cov-mode 0 --max-seq-len 65535 --comp-bias-corr 1 --comp-bias-corr-scale 1 --max-rejected 2147483647 --max-accept 2147483647 --add-self-matches 0 --db-load-mode 0 --pca substitution:1.100,context:1.400 --pcb substitution:4.100,context:5.800 --score-bias 0 --realign 0 --realign-score-bias -0.2 --realign-max-seqs 2147483647 --corr-score-weight 0 --gap-open aa:11,nucl:5 --gap-extend aa:1,nucl:2 --zdrop 40 --threads 8 --compressed 0 -v 3 
+
+Compute score, coverage and sequence identity
+Query database size: 245634 type: Aminoacid
+Target database size: 245634 type: Aminoacid
+Calculation of alignments
+[=================================================================] 245.63K 0s 883ms
+Time for merging to aln: 0h 0m 0s 172ms
+280651 alignments calculated
+252086 sequence pairs passed the thresholds (0.898219 of overall calculated)
+1.026267 hits per query sequence
+Time for processing: 0h 0m 1s 285ms
+clust /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/input_step_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/aln /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/clust --cluster-mode 0 --max-iterations 1000 --similarity-type 2 --threads 8 --compressed 0 -v 3 --cluster-weight-threshold 0.9 
+
+Clustering mode: Set Cover
+[=================================================================] 245.63K 0s 31ms
+Sort entries
+Find missing connections
+Found 6452 new connections.
+Reconstruct initial order
+[=================================================================] 245.63K 0s 40ms
+Add missing connections
+[=================================================================] 245.63K 0s 3ms
+
+Time for read in: 0h 0m 0s 223ms
+Total time: 0h 0m 0s 418ms
+
+Size of the sequence database: 245634
+Size of the alignment database: 245634
+Number of clusters: 239812
+
+Writing results 0h 0m 0s 24ms
+Time for merging to clust: 0h 0m 0s 4ms
+Time for processing: 0h 0m 0s 644ms
+mergeclusters /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pre_clust /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/clust --threads 8 --compressed 0 -v 3 
+
+Clustering step 1
+[=================================================================] 245.63K 0s 46ms
+Clustering step 2
+[=================================================================] 239.81K 0s 133ms
+Write merged clustering
+[=================================================================] 445.40K 0s 185ms
+Time for merging to clu_redundancy: 0h 0m 0s 166ms
+Time for processing: 0h 0m 0s 457ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref_filter1 -v 3 
+
+Time for processing: 0h 0m 0s 2ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref -v 3 
+
+Time for processing: 0h 0m 0s 3ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref_rescore1 -v 3 
+
+Time for processing: 0h 0m 0s 7ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pre_clust -v 3 
+
+Time for processing: 0h 0m 0s 2ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/input_step_redundancy -v 3 
+
+Time for processing: 0h 0m 0s 2ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/input_step_redundancy_h -v 3 
+
+Time for processing: 0h 0m 0s 1ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref_filter2 -v 3 
+
+Time for processing: 0h 0m 0s 5ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/pref_rescore2 -v 3 
+
+Time for processing: 0h 0m 0s 5ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/aln -v 3 
+
+Time for processing: 0h 0m 0s 6ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/linclust/13562137342847637636/clust -v 3 
+
+Time for processing: 0h 0m 0s 3ms
+createsubdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step_redundancy -v 3 --subdb-mode 1 
+
+Time for merging to input_step_redundancy: 0h 0m 0s 5ms
+Time for processing: 0h 0m 0s 49ms
+prefilter /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/pref_step0 --sub-mat 'aa:blosum62.out,nucl:nucleotide.out' --seed-sub-mat 'aa:VTML80.out,nucl:nucleotide.out' -s 1 -k 0 --target-search-mode 0 --k-score seq:2147483647,prof:2147483647 --alph-size aa:21,nucl:5 --max-seq-len 65535 --max-seqs 20 --split 0 --split-mode 2 --split-memory-limit 0 -c 0.8 --cov-mode 0 --comp-bias-corr 0 --comp-bias-corr-scale 1 --diag-score 0 --exact-kmer-matching 0 --mask 1 --mask-prob 0.9 --mask-lower-case 0 --mask-n-repeat 0 --min-ungapped-score 0 --add-self-matches 0 --spaced-kmer-mode 1 --db-load-mode 0 --pca substitution:1.100,context:1.400 --pcb substitution:4.100,context:5.800 --threads 8 --compressed 0 -v 3 
+
+Query database size: 239812 type: Aminoacid
+Estimated memory consumption: 1G
+Target database size: 239812 type: Aminoacid
+Index table k-mer threshold: 154 at k-mer size 6 
+Index table: counting k-mers
+[=================================================================] 239.81K 0s 367ms
+Index table: Masked residues: 68618
+Index table: fill
+[=================================================================] 239.81K 0s 445ms
+Index statistics
+Entries:          6980122
+DB size:          528 MB
+Avg k-mer size:   0.109064
+Top 10 k-mers
+    GPGGTL	163
+    DELGGG	70
+    GPGGTT	69
+    AGNHKP	65
+    MPMGAT	56
+    GQVPAR	48
+    ECIPLL	43
+    GGGIHT	43
+    LGSCTT	42
+    PFGNVT	40
+Time for index table init: 0h 0m 1s 63ms
+Process prefiltering step 1 of 1
+
+k-mer similarity threshold: 154
+Starting prefiltering scores calculation (step 1 of 1)
+Query db start 1 to 239812
+Target db start 1 to 239812
+[=================================================================] 239.81K 0s 629ms
+
+1.645560 k-mers per position
+56 DB matches per sequence
+0 overflows
+3 sequences passed prefiltering per query sequence
+2 median result list length
+0 sequences with 0 size result lists
+Time for merging to pref_step0: 0h 0m 0s 106ms
+Time for processing: 0h 0m 2s 430ms
+align /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/pref_step0 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/aln_step0 --sub-mat 'aa:blosum62.out,nucl:nucleotide.out' -a 0 --alignment-mode 3 --alignment-output-mode 0 --wrapped-scoring 0 -e 0.001 --min-seq-id 0.5 --min-aln-len 0 --seq-id-mode 0 --alt-ali 0 -c 0.8 --cov-mode 0 --max-seq-len 65535 --comp-bias-corr 0 --comp-bias-corr-scale 1 --max-rejected 2147483647 --max-accept 2147483647 --add-self-matches 0 --db-load-mode 0 --pca substitution:1.100,context:1.400 --pcb substitution:4.100,context:5.800 --score-bias 0 --realign 0 --realign-score-bias -0.2 --realign-max-seqs 2147483647 --corr-score-weight 0 --gap-open aa:11,nucl:5 --gap-extend aa:1,nucl:2 --zdrop 40 --threads 8 --compressed 0 -v 3 
+
+Compute score, coverage and sequence identity
+Query database size: 239812 type: Aminoacid
+Target database size: 239812 type: Aminoacid
+Calculation of alignments
+[=================================================================] 239.81K 1s 715ms
+Time for merging to aln_step0: 0h 0m 0s 178ms
+577014 alignments calculated
+348134 sequence pairs passed the thresholds (0.603337 of overall calculated)
+1.451695 hits per query sequence
+Time for processing: 0h 0m 2s 139ms
+clust /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/aln_step0 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_step0 --cluster-mode 0 --max-iterations 1000 --similarity-type 2 --threads 8 --compressed 0 -v 3 --cluster-weight-threshold 0.9 
+
+Clustering mode: Set Cover
+[=================================================================] 239.81K 0s 41ms
+Sort entries
+Find missing connections
+Found 5978 new connections.
+Reconstruct initial order
+[=================================================================] 239.81K 0s 54ms
+Add missing connections
+[=================================================================] 239.81K 0s 7ms
+
+Time for read in: 0h 0m 0s 247ms
+Total time: 0h 0m 0s 440ms
+
+Size of the sequence database: 239812
+Size of the alignment database: 239812
+Number of clusters: 210402
+
+Writing results 0h 0m 0s 23ms
+Time for merging to clu_step0: 0h 0m 0s 13ms
+Time for processing: 0h 0m 0s 680ms
+createsubdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_step0 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step1 -v 3 --subdb-mode 1 
+
+Time for merging to input_step1: 0h 0m 0s 5ms
+Time for processing: 0h 0m 0s 42ms
+prefilter /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step1 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step1 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/pref_step1 --sub-mat 'aa:blosum62.out,nucl:nucleotide.out' --seed-sub-mat 'aa:VTML80.out,nucl:nucleotide.out' -s 4.25 -k 0 --target-search-mode 0 --k-score seq:2147483647,prof:2147483647 --alph-size aa:21,nucl:5 --max-seq-len 65535 --max-seqs 20 --split 0 --split-mode 2 --split-memory-limit 0 -c 0.8 --cov-mode 0 --comp-bias-corr 1 --comp-bias-corr-scale 1 --diag-score 1 --exact-kmer-matching 0 --mask 1 --mask-prob 0.9 --mask-lower-case 0 --mask-n-repeat 0 --min-ungapped-score 15 --add-self-matches 0 --spaced-kmer-mode 1 --db-load-mode 0 --pca substitution:1.100,context:1.400 --pcb substitution:4.100,context:5.800 --threads 8 --compressed 0 -v 3 
+
+Query database size: 210402 type: Aminoacid
+Estimated memory consumption: 1G
+Target database size: 210402 type: Aminoacid
+Index table k-mer threshold: 125 at k-mer size 6 
+Index table: counting k-mers
+[=================================================================] 210.40K 0s 378ms
+Index table: Masked residues: 61251
+Index table: fill
+[=================================================================] 210.40K 0s 757ms
+Index statistics
+Entries:          12700577
+DB size:          560 MB
+Avg k-mer size:   0.198447
+Top 10 k-mers
+    GPGGTL	133
+    GEGGTL	83
+    YISGVL	71
+    LEISLR	64
+    IGNAST	61
+    IGNATT	48
+    GPGGTT	44
+    LGNAST	43
+    GIINKV	41
+    EYSARV	40
+Time for index table init: 0h 0m 1s 416ms
+Process prefiltering step 1 of 1
+
+k-mer similarity threshold: 125
+Starting prefiltering scores calculation (step 1 of 1)
+Query db start 1 to 210402
+Target db start 1 to 210402
+[=================================================================] 210.40K 10s 740ms
+
+65.357564 k-mers per position
+898 DB matches per sequence
+0 overflows
+15 sequences passed prefiltering per query sequence
+20 median result list length
+0 sequences with 0 size result lists
+Time for merging to pref_step1: 0h 0m 0s 106ms
+Time for processing: 0h 0m 12s 889ms
+align /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step1 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step1 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/pref_step1 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/aln_step1 --sub-mat 'aa:blosum62.out,nucl:nucleotide.out' -a 0 --alignment-mode 3 --alignment-output-mode 0 --wrapped-scoring 0 -e 0.001 --min-seq-id 0.5 --min-aln-len 0 --seq-id-mode 0 --alt-ali 0 -c 0.8 --cov-mode 0 --max-seq-len 65535 --comp-bias-corr 1 --comp-bias-corr-scale 1 --max-rejected 2147483647 --max-accept 2147483647 --add-self-matches 0 --db-load-mode 0 --pca substitution:1.100,context:1.400 --pcb substitution:4.100,context:5.800 --score-bias 0 --realign 0 --realign-score-bias -0.2 --realign-max-seqs 2147483647 --corr-score-weight 0 --gap-open aa:11,nucl:5 --gap-extend aa:1,nucl:2 --zdrop 40 --threads 8 --compressed 0 -v 3 
+
+Compute score, coverage and sequence identity
+Query database size: 210402 type: Aminoacid
+Target database size: 210402 type: Aminoacid
+Calculation of alignments
+[=================================================================] 210.40K 3s 454ms
+Time for merging to aln_step1: 0h 0m 0s 171ms
+1816092 alignments calculated
+240754 sequence pairs passed the thresholds (0.132567 of overall calculated)
+1.144257 hits per query sequence
+Time for processing: 0h 0m 3s 859ms
+clust /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step1 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/aln_step1 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_step1 --cluster-mode 0 --max-iterations 1000 --similarity-type 2 --threads 8 --compressed 0 -v 3 --cluster-weight-threshold 0.9 
+
+Clustering mode: Set Cover
+[=================================================================] 210.40K 0s 40ms
+Sort entries
+Find missing connections
+Found 2940 new connections.
+Reconstruct initial order
+[=================================================================] 210.40K 0s 36ms
+Add missing connections
+[=================================================================] 210.40K 0s 3ms
+
+Time for read in: 0h 0m 0s 216ms
+Total time: 0h 0m 0s 423ms
+
+Size of the sequence database: 210402
+Size of the alignment database: 210402
+Number of clusters: 197231
+
+Writing results 0h 0m 0s 15ms
+Time for merging to clu_step1: 0h 0m 0s 4ms
+Time for processing: 0h 0m 0s 645ms
+createsubdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_step1 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step1 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step2 -v 3 --subdb-mode 1 
+
+Time for merging to input_step2: 0h 0m 0s 4ms
+Time for processing: 0h 0m 0s 38ms
+prefilter /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step2 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step2 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/pref_step2 --sub-mat 'aa:blosum62.out,nucl:nucleotide.out' --seed-sub-mat 'aa:VTML80.out,nucl:nucleotide.out' -s 7.5 -k 0 --target-search-mode 0 --k-score seq:2147483647,prof:2147483647 --alph-size aa:21,nucl:5 --max-seq-len 65535 --max-seqs 20 --split 0 --split-mode 2 --split-memory-limit 0 -c 0.8 --cov-mode 0 --comp-bias-corr 1 --comp-bias-corr-scale 1 --diag-score 1 --exact-kmer-matching 0 --mask 1 --mask-prob 0.9 --mask-lower-case 0 --mask-n-repeat 0 --min-ungapped-score 15 --add-self-matches 0 --spaced-kmer-mode 1 --db-load-mode 0 --pca substitution:1.100,context:1.400 --pcb substitution:4.100,context:5.800 --threads 8 --compressed 0 -v 3 
+
+Query database size: 197231 type: Aminoacid
+Estimated memory consumption: 1G
+Target database size: 197231 type: Aminoacid
+Index table k-mer threshold: 96 at k-mer size 6 
+Index table: counting k-mers
+[=================================================================] 197.23K 0s 371ms
+Index table: Masked residues: 57339
+Index table: fill
+[=================================================================] 197.23K 0s 756ms
+Index statistics
+Entries:          11985095
+DB size:          556 MB
+Avg k-mer size:   0.187267
+Top 10 k-mers
+    GPGGTL	114
+    GEGGTL	69
+    IGNAST	53
+    YISGVL	46
+    IGNATT	43
+    GIINKV	40
+    LSELVS	35
+    GPGGTT	34
+    ISALLL	31
+    SGGTLR	30
+Time for index table init: 0h 0m 1s 399ms
+Process prefiltering step 1 of 1
+
+k-mer similarity threshold: 96
+Starting prefiltering scores calculation (step 1 of 1)
+Query db start 1 to 197231
+Target db start 1 to 197231
+[=================================================================] 197.23K 1m 47s 837ms
+
+1371.095144 k-mers per position
+19541 DB matches per sequence
+0 overflows
+19 sequences passed prefiltering per query sequence
+20 median result list length
+0 sequences with 0 size result lists
+Time for merging to pref_step2: 0h 0m 0s 138ms
+Time for processing: 0h 1m 49s 992ms
+align /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step2 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step2 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/pref_step2 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/aln_step2 --sub-mat 'aa:blosum62.out,nucl:nucleotide.out' -a 0 --alignment-mode 3 --alignment-output-mode 0 --wrapped-scoring 0 -e 0.001 --min-seq-id 0.5 --min-aln-len 0 --seq-id-mode 0 --alt-ali 0 -c 0.8 --cov-mode 0 --max-seq-len 65535 --comp-bias-corr 1 --comp-bias-corr-scale 1 --max-rejected 2147483647 --max-accept 2147483647 --add-self-matches 0 --db-load-mode 0 --pca substitution:1.100,context:1.400 --pcb substitution:4.100,context:5.800 --score-bias 0 --realign 0 --realign-score-bias -0.2 --realign-max-seqs 2147483647 --corr-score-weight 0 --gap-open aa:11,nucl:5 --gap-extend aa:1,nucl:2 --zdrop 40 --threads 8 --compressed 0 -v 3 
+
+Compute score, coverage and sequence identity
+Query database size: 197231 type: Aminoacid
+Target database size: 197231 type: Aminoacid
+Calculation of alignments
+[=================================================================] 197.23K 3s 915ms
+Time for merging to aln_step2: 0h 0m 0s 165ms
+2056690 alignments calculated
+198991 sequence pairs passed the thresholds (0.096753 of overall calculated)
+1.008924 hits per query sequence
+Time for processing: 0h 0m 4s 308ms
+clust /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step2 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/aln_step2 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_step2 --cluster-mode 0 --max-iterations 1000 --similarity-type 2 --threads 8 --compressed 0 -v 3 --cluster-weight-threshold 0.9 
+
+Clustering mode: Set Cover
+[=================================================================] 197.23K 0s 31ms
+Sort entries
+Find missing connections
+Found 238 new connections.
+Reconstruct initial order
+[=================================================================] 197.23K 0s 29ms
+Add missing connections
+[=================================================================] 197.23K 0s 2ms
+
+Time for read in: 0h 0m 0s 200ms
+Total time: 0h 0m 0s 390ms
+
+Size of the sequence database: 197231
+Size of the alignment database: 197231
+Number of clusters: 196254
+
+Writing results 0h 0m 0s 15ms
+Time for merging to clu_step2: 0h 0m 0s 8ms
+Time for processing: 0h 0m 0s 611ms
+mergeclusters /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_redundancy /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_step0 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_step1 /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_step2 --threads 8 --compressed 0 -v 3 
+
+Clustering step 1
+[=================================================================] 239.81K 0s 37ms
+Clustering step 2
+[=================================================================] 210.40K 0s 123ms
+Clustering step 3
+[=================================================================] 197.23K 0s 206ms
+Clustering step 4
+[=================================================================] 196.25K 0s 289ms
+Write merged clustering
+[=================================================================] 445.40K 0s 343ms
+Time for merging to clu: 0h 0m 0s 158ms
+Time for processing: 0h 0m 0s 728ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_redundancy -v 3 
+
+Time for processing: 0h 0m 0s 3ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step_redundancy -v 3 
+
+Time for processing: 0h 0m 0s 2ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step_redundancy_h -v 3 
+
+Time for processing: 0h 0m 0s 2ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/pref_step0 -v 3 
+
+Time for processing: 0h 0m 0s 5ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/aln_step0 -v 3 
+
+Time for processing: 0h 0m 0s 6ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_step0 -v 3 
+
+Time for processing: 0h 0m 0s 2ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/pref_step1 -v 3 
+
+Time for processing: 0h 0m 0s 6ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/aln_step1 -v 3 
+
+Time for processing: 0h 0m 0s 6ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_step1 -v 3 
+
+Time for processing: 0h 0m 0s 1ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/pref_step2 -v 3 
+
+Time for processing: 0h 0m 0s 8ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/aln_step2 -v 3 
+
+Time for processing: 0h 0m 0s 6ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/clu_step2 -v 3 
+
+Time for processing: 0h 0m 0s 1ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step1 -v 3 
+
+Time for processing: 0h 0m 0s 2ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step1_h -v 3 
+
+Time for processing: 0h 0m 0s 1ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step2 -v 3 
+
+Time for processing: 0h 0m 0s 2ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_tmp/14749726784512915790/input_step2_h -v 3 
+
+Time for processing: 0h 0m 0s 1ms
+createtsv /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/cluster.tsv --threads 8 -v 3 
+
+Time for merging to cluster.tsv: 0h 0m 0s 185ms
+Time for processing: 0h 0m 0s 486ms
+result2repseq /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_rep --db-load-mode 0 --compressed 0 --threads 8 -v 3 
+
+[=================================================================] 196.25K 0s 30ms
+Time for merging to clu_rep: 0h 0m 0s 175ms
+Time for processing: 0h 0m 0s 425ms
+result2flat /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_rep /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/rep_seq.fasta --use-fasta-header -v 3 
+
+Time for processing: 0h 0m 0s 141ms
+createseqfiledb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_seqs --threads 8 -v 3 
+
+[=================================================================] 196.25K 0s 62ms
+Time for merging to clu_seqs: 0h 0m 0s 168ms
+Time for processing: 0h 0m 0s 512ms
+result2flat /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_seqs /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/all_seqs.fasta -v 3 
+
+Time for processing: 0h 0m 0s 250ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input -v 3 
+
+Time for processing: 0h 0m 0s 5ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/input_h -v 3 
+
+Time for processing: 0h 0m 0s 3ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_seqs -v 3 
+
+Time for processing: 0h 0m 0s 11ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu_rep -v 3 
+
+Time for processing: 0h 0m 0s 3ms
+rmdb /tmp/pbs.29927902.aqua/seqclust/tmp/9777171624718151730/clu -v 3 
+
+Time for processing: 0h 0m 0s 5ms
