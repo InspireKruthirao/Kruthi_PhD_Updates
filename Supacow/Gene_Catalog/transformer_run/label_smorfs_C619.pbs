@@ -1,0 +1,20 @@
+#!/bin/bash
+# Label all 445,401 cow smORFs with rule C619 (stacked + ESM-2) from the
+# predictions_all_smorfs.tsv that job 29927903 left on /work.
+#   mqsub --no-email -t 1 -m 8 --hours 1 -- bash label_smorfs_C619.pbs
+# The big labels TSV stays on /work; the small counts CSV is copied next to this script for git.
+#PBS -N cow_label_C619
+#PBS -P DFAZCB7230
+#PBS -l select=1:ncpus=1:mem=8gb
+#PBS -l walltime=01:00:00
+#PBS -m n
+#PBS -j oe
+
+set -eo pipefail
+HERE=/mnt/hpccs01/home/n12228516/Kruthi_PhD_Updates/Supacow/Gene_Catalog/transformer_run
+OUT=/mnt/hpccs01/work/microbiome/users/kruthi/intermediate_results/supacow/Gene_Catalog/transformer_run
+
+cp "$OUT/predictions_all_smorfs.tsv" "$TMPDIR/"   # read from the node's local disk
+python3 "$HERE/label_smorfs_C619.py" "$TMPDIR/predictions_all_smorfs.tsv" "$TMPDIR/labels"
+cp "$TMPDIR/labels/smorf_labels_C619.tsv" "$OUT/"
+cp "$TMPDIR/labels/C619_category_counts.csv" "$OUT/" "$HERE/"
