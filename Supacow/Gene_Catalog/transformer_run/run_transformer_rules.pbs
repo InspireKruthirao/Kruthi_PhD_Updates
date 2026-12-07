@@ -1,0 +1,35 @@
+#!/bin/bash
+# Supacow version of Urban_Soil/Pixi_Env/run_transformer_rules_seqgroup.pbs:
+# the ESM-2 (AU), stacked + ESM-2 (AV) and neighbourhood transformer (AW) rules,
+# plus C027/C028/C559/C570 for comparison, on the 445,401 cow smORFs, with the
+# grouped 5-fold split keeping each sequence cluster (>= 50% identity) in one
+# fold. ESM-2 embeddings are computed here (none exist yet for the cow smORFs).
+# Needs smorf_sequence_clusters_50id.tsv from cluster_smorf_sequences.sh first.
+#   mqsub --no-email -g 1 -t 16 -m 100 --hours 24 -- bash run_transformer_rules.pbs
+# Results: $OUT (big files stay on /work); the small ones are copied to git.
+#PBS -N cow_transformers
+#PBS -P DFAZCB7230
+#PBS -q gpu_batch_exec
+#PBS -l select=1:ncpus=16:mem=100gb:ngpus=1
+#PBS -l walltime=24:00:00
+#PBS -m n
+#PBS -j oe
+
+set -eo pipefail
+ENV=/mnt/hpccs01/home/n12228516/Kruthi_PhD_Updates/Urban_Soil/Pixi_Env   # pixi env + predict_function.py
+W=/mnt/hpccs01/work/microbiome/users/kruthi/intermediate_results/supacow/Gene_Catalog
+DB=$W/Neighbourhoods/smorf_neighbourhoods.sqlite
+FASTA=$W/smorfs/COW_100AA_SMORFs_sequences.faa.gz
+OUT=$W/transformer_run
+CLUSTERS=$OUT/smorf_sequence_clusters_50id.tsv
+
+[ -f "$CLUSTERS" ] || { echo "No $CLUSTERS: run cluster_smorf_sequences.sh first"; exit 1; }
+cp "$DB" "$FASTA" "$TMPDIR/"   # eResearch rule: read databases from the node's local disk
+export HF_HOME=$TMPDIR/huggingface PIXI_CACHE_DIR=$TMPDIR/pixi-cache
+
+cd "$OUT"
+nvidia-smi || true
+/home/n12228516/.pixi/bin/pixi run --manifest-path "$ENV/pixi.toml" -e transformer \
+    python "$ENV/predict_function.py" "$TMPDIR/$(basename "$DB")" --save \
+    --only AU,AV,AW,C027,C028,C559,C570 --fasta "$TMPDIR/$(basename "$FASTA")" --clusters "$CLUSTERS" \
+    > predict_transformers.log 2>&1
