@@ -144,3 +144,36 @@ Plot accuracy against coverage for all 184 rules.
    - Kruthi - Renamed sweep_db.py to predict_function.py; feedback_tests.py merged into it as --report (random forest by confidence, one factor at a time). Dropped the one-off checks (exact vs Annoy/Voyager, 90% cluster split): answered on 04/11
    - Kruthi - Results on GitHub: Pixi_Env/combinations_results.csv (244 rules), feedback_results/, protein_results/
    - To do - check whether the random forest's near-100% cases are trivial (e.g. a smORF inside a bigger gene with the same annotation); write the aggregation/conflict description (Luis); rerun with smORFs clustered at 90% (Ben); simple steps for Hongyu (cow microbiome)
+
+  09-11/11/2026
+   - Kruthi - Gene catalogue pipeline for Urban Soil (Snakemake + PBS): Prodigal -> ORF catalogue -> MMseqs2 100NT/95NT -> eggNOG (database copied to TMPDIR, eResearch rule)
+   - Kruthi - predict_function.py: confidence groups renamed to 'vote >=50%', 'vote 40-50%', 'vote 30-40%', 'vote <30%' (they show how strongly neighbours agree, not accuracy)
+
+  12-13/11/2026
+   - Kruthi - Rules C245-C268: random forest + sandwiched agreeing, higher forest cutoffs (70/80/90%), more sandwiched variants, FAISS exact search (same as C229-C236, to compare speed)
+   - Kruthi - Rules C269-C310: random forest without strand, without distance, COG letters only (what each feature adds)
+   - Kruthi - Removed old scripts: plot_rules.py, permutation_test.py, distance_decay.py
+
+  16-23/11/2026
+   - Kruthi - Gene catalogue: eggNOG step retried with doubled memory if it runs out
+   - Kruthi - Compared old vs new gene catalogue: 100NT identical, 95NT differs by ~0.05% (normal MMseqs2 variation); no rerun needed. Follow-ups on hold
+
+  24-26/11/2026
+   - Kruthi - Rules C311-C394: six more ML models (gradient boosting, extra trees, logistic regression, naive Bayes, k-nearest neighbours, neural network) + ensemble
+   - Kruthi - Rules C395-C490: ML rules scored with related smORFs kept in the same half; accuracy drops only 0-0.3 points for confident tree rules, ~4 points at full coverage, so results are not much inflated
+   - Kruthi - Rules C491-C570: grouped 5-fold versions (nearest-neighbour vote, forest/extra trees/ensemble, stacked)
+   - Kruthi - predict_function.py made shorter (1843 -> 1521 lines), same results
+   - Kruthi - Supacow (cow, 2,444 MAGs): gene catalogue pipeline as Urban Soil, plus GMSC-mapper smORFs, CD-HIT 90AA clusters, eggNOG; failed steps retried with more memory
+
+  30/11 - 01/12/2026
+   - Kruthi - Supacow: built smorf_neighbourhoods.sqlite for the cow smORFs and ran predict_function.py on it (job 29458862)
+
+  03-04/12/2026
+   - Kruthi - Urban Soil: full 570-rule run done (job 29660905)
+   - Kruthi - Added transformer rules C571-C654: ESM-2 (protein language model on the smORF sequence), neighbourhood transformer, and both stacked with the earlier models
+   - Kruthi - Urban Soil, folds grouped by 50% sequence clusters (fair test): stacked + ESM-2 (C619) 79.5%, ESM-2 alone 78.4%, neighbourhood transformer 61.1%, original method (C027) 38.9%
+
+  07/12/2026
+   - Kruthi - Supacow, same transformer run (445,401 cow smORFs, 196,254 sequence clusters, H100 GPU): C619 73.0%, ESM-2 63.0%, transformer 58.9%, original C027 43.5%
+   - Kruthi - Every cow smORF labelled with C619 (label_smorfs_C619.py); compare_cow_vs_urbansoil.py: the method works on cow too, a bit lower than soil (73.0% vs 79.5%)
+   - To do - choose which gene catalogue to use; aggregation/conflict description (Luis); simple steps for Hongyu
