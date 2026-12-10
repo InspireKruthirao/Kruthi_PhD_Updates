@@ -1,0 +1,40 @@
+#!/bin/bash
+# Rules AX (C655-C666): ESM-2 only (C595) unless it is unsure (< 50/60/70%),
+# then the neighbourhood decides (C559, or C619 = neighbourhood + ESM-2).
+# Same split as run_transformer_rules_seqgroup.pbs: grouped 5-fold with each
+# 50% sequence cluster in one fold. C559, C595, C597-C605 and C619 are rerun
+# alongside (cached: no extra training) so the comparison is from one run.
+# No GPU needed: reuses the ESM-2 embeddings of transformer_run/.
+#   qsub run_switch_rules_seqgroup.pbs   (from a normal login shell: /work/microbiome/users is not visible inside mqyolo)
+#   (or: mqsub --no-email --bg -t 16 -m 100 --hours 12 -- bash run_switch_rules_seqgroup.pbs)
+# Results: switch_run_seqgroup/
+#PBS -N predict_switch_seqgroup
+#PBS -P DFAZCB7230
+#PBS -l select=1:ncpus=16:mem=100gb
+#PBS -l walltime=12:00:00
+#PBS -m n
+#PBS -j oe
+#PBS -o /mnt/hpccs01/home/n12228516/Kruthi_PhD_Updates/Urban_Soil/Pixi_Env/switch_run_seqgroup/predict_switch.pbs.log
+
+set -eo pipefail
+ENV=/mnt/hpccs01/home/n12228516/Kruthi_PhD_Updates/Urban_Soil/Pixi_Env
+DB=/work/microbiome/users/kruthi/intermediate_results/urban_soil/Neighbourhood_Analysis_SQL/smorf_neighbourhoods.sqlite
+FASTA=/work/microbiome/users/kruthi/GMSC_MAPPER_urbansoil/UrbanSoil_SMORF_resource/UrbanSoil_100AA_SMORFs_sequences.faa.gz
+OUT=$ENV/switch_run_seqgroup
+CLUSTERS=$ENV/transformer_run_seqgroup/smorf_sequence_clusters_50id.tsv
+EMB=esm_embeddings_esm2_t33_650M_UR50D.npz
+RULES=AX,C559,C595,C597,C599,C601,C603,C605,C619
+
+mkdir -p "$ENV/switch_run_seqgroup"   # PBS writes its log there
+[ -f "$CLUSTERS" ] || { echo "No $CLUSTERS: run cluster_smorf_sequences.sh first"; exit 1; }
+[ -f "$ENV/transformer_run/$EMB" ] || { echo "No ESM-2 embeddings: run run_transformer_rules.pbs first"; exit 1; }
+mkdir -p "$OUT"
+cp "$DB" "$FASTA" "$TMPDIR/"   # eResearch rule: read databases from the node's local disk
+export HF_HOME=$TMPDIR/huggingface HF_HUB_OFFLINE=1
+
+cd "$OUT"
+[ -e "$EMB" ] || ln -s "$ENV/transformer_run/$EMB" "$EMB"
+# the env's python directly: pixi run -e transformer wants CUDA on the node
+"$ENV/.pixi/envs/transformer/bin/python" -u "$ENV/predict_function.py" "$TMPDIR/$(basename "$DB")" --save \
+    --only "$RULES" --fasta "$TMPDIR/$(basename "$FASTA")" --clusters "$CLUSTERS" \
+    > predict_switch.log 2>&1
