@@ -177,3 +177,11 @@ Plot accuracy against coverage for all 184 rules.
    - Kruthi - Supacow, same transformer run (445,401 cow smORFs, 196,254 sequence clusters, H100 GPU): C619 73.0%, ESM-2 63.0%, transformer 58.9%, original C027 43.5%
    - Kruthi - Every cow smORF labelled with C619 (label_smorfs_C619.py); compare_cow_vs_urbansoil.py: the method works on cow too, a bit lower than soil (73.0% vs 79.5%)
    - To do - choose which gene catalogue to use; aggregation/conflict description (Luis); simple steps for Hongyu
+
+  10/12/2026
+   - Kruthi - Neighbourhood vs ESM-2 (neighbourhood_vs_esm.py): ESM-2 alone 78.4%, adding the neighbourhood (C619) only +1 point overall, but where ESM-2 is unsure (< 50% confidence) 28.8% -> 46.2%, and for smORFs with no sequence relatives 50.9% -> 57.2%. Sequence works best for known smORFs, genomic context for novel ones
+   - Kruthi - Rules C655-C666 (switch): ESM-2 unless it is unsure, then the neighbourhood decides. Best so far: C663 81.4% on every smORF (ESM-2 unless < 60% confidence, then C619), vs C619 79.4-79.5% (job 30132717)
+   - Kruthi - Rules C667-C682 (most conserved COG ID near the smORF across its contigs, any position): 35-41%, no better than the original method (38.9%); position/strand/distance matter more than presence (negative result)
+   - Kruthi - Datasets so far: Shanghai Dogs and Urban Soil = per-sample long-read assemblies (short-read polished); Supacow = 2,444 MAGs. Cow neighbour rules are as good as soil (C027 43.5% vs 38.9%); the lower cow accuracy comes from ESM-2 (63.0% vs 78.4%), MAGs only cost coverage (~11% of cow smORFs lack annotated neighbours vs ~2%)
+   - Kruthi - Started long-read vs short-read comparison on the same 58 Urban Soil samples (short-read MEGAHIT contigs in /work/microbiome/urban_soil/data/sr_contig): Urban_Soil/Short_Read/, Prodigal -p meta on all 58 (array job 30136316), then contig statistics (N50, genes per contig, % genes with 5 neighbours each side)
+   - To do - step 2: short-read gene catalogue + GMSC-mapper smORFs (reuse long-read eggNOG where genes match); step 3: neighbourhoods + same rules; step 4: same smORFs long vs short read side by side. Ask Hongyu what reads the cow MAGs came from; save the brute-force rule checks as tests
