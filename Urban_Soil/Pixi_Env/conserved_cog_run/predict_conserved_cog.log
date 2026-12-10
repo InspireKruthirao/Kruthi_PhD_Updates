@@ -1,0 +1,63 @@
+Loaded 156,109 smORFs in 13.3s
+--only AY,C023,C027,C028,C076,C103,C104,C105,C106: 24 rules
+
+PART 1 - PREDICT: 24 rules on all smORFs
+  C023  predicted  92.9% of smORFs  (1.1s)  flat weights, 4 neighbour(s), all categories
+  C027  predicted  97.7% of smORFs  (0.0s)  linear weights, 5 neighbour(s), all categories (ORIGINAL METHOD)
+  C028  predicted  97.0% of smORFs  (1.0s)  linear weights, 5 neighbour(s), excluding S and R (ORIGINAL METHOD)
+  C076  predicted  92.0% of smORFs  (0.4s)  each genome predicts with steeper weights and 3 neighbours, then genomes vote, excluding S and R
+  C103  predicted  65.3% of smORFs  (1.0s)  category found within 1 neighbour(s) in the most genomes, only if in >= 50% of its genomes, all categories
+  C104  predicted  60.7% of smORFs  (0.7s)  category found within 1 neighbour(s) in the most genomes, only if in >= 50% of its genomes, excluding S and R
+  C105  predicted  61.2% of smORFs  (0.0s)  category found within 1 neighbour(s) in the most genomes, only if in >= 70% of its genomes, all categories
+  C106  predicted  56.2% of smORFs  (0.0s)  category found within 1 neighbour(s) in the most genomes, only if in >= 70% of its genomes, excluding S and R
+  C667  predicted  86.1% of smORFs  (19.5s)  COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs, gives its COG categories, all categories
+  C668  predicted  86.2% of smORFs  (1.8s)  COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs, gives its COG categories, excluding S and R
+  C669  predicted  86.0% of smORFs  (2.0s)  COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 30% of them, gives its COG categories, all categories
+  C670  predicted  85.7% of smORFs  (1.8s)  COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 30% of them, gives its COG categories, excluding S and R
+  C671  predicted  85.5% of smORFs  (2.0s)  COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 50% of them, gives its COG categories, all categories
+  C672  predicted  84.7% of smORFs  (1.8s)  COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 50% of them, gives its COG categories, excluding S and R
+  C673  predicted  84.0% of smORFs  (2.1s)  COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 70% of them, gives its COG categories, all categories
+  C674  predicted  82.2% of smORFs  (1.8s)  COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 70% of them, gives its COG categories, excluding S and R
+  C675  predicted  86.8% of smORFs  (3.0s)  COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs, gives its COG categories, all categories
+  C676  predicted  87.6% of smORFs  (2.7s)  COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs, gives its COG categories, excluding S and R
+  C677  predicted  86.7% of smORFs  (3.0s)  COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 30% of them, gives its COG categories, all categories
+  C678  predicted  87.4% of smORFs  (2.6s)  COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 30% of them, gives its COG categories, excluding S and R
+  C679  predicted  86.5% of smORFs  (2.9s)  COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 50% of them, gives its COG categories, all categories
+  C680  predicted  86.9% of smORFs  (2.6s)  COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 50% of them, gives its COG categories, excluding S and R
+  C681  predicted  85.6% of smORFs  (2.9s)  COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 70% of them, gives its COG categories, all categories
+  C682  predicted  85.4% of smORFs  (2.6s)  COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 70% of them, gives its COG categories, excluding S and R
+
+PART 2 - EVALUATE: annotated smORFs only
+
+Annotated smORFs used for evaluation: 76,111 of 156,109
+
+All rules, most accurate first:
+  rank  ID    accuracy  coverage  evaluated  group: rule
+     1  C106     52.1%     48.4%     36,829  K. Conserved neighbourhood: category found within 1 neighbour(s) in the most genomes, only if in >= 70% of its genomes, excluding S and R
+     2  C104     51.8%     52.3%     39,831  K. Conserved neighbourhood: category found within 1 neighbour(s) in the most genomes, only if in >= 50% of its genomes, excluding S and R
+     3  C076     46.1%     71.6%     54,469  E. Consensus across genomes: each genome predicts with steeper weights and 3 neighbours, then genomes vote, excluding S and R
+     4  C103     45.1%     68.6%     52,182  K. Conserved neighbourhood: category found within 1 neighbour(s) in the most genomes, only if in >= 50% of its genomes, all categories
+     5  C105     45.0%     64.3%     48,943  K. Conserved neighbourhood: category found within 1 neighbour(s) in the most genomes, only if in >= 70% of its genomes, all categories
+     6  C028     42.5%     74.8%     56,969  A. Weighted vote: linear weights, 5 neighbour(s), excluding S and R (ORIGINAL METHOD)
+     7  C674     40.7%     64.8%     49,339  AY. Conserved COG ID: COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 70% of them, gives its COG categories, excluding S and R
+     8  C672     40.6%     66.3%     50,455  AY. Conserved COG ID: COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 50% of them, gives its COG categories, excluding S and R
+     9  C670     40.5%     66.8%     50,817  AY. Conserved COG ID: COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 30% of them, gives its COG categories, excluding S and R
+    10  C668     40.4%     66.9%     50,947  AY. Conserved COG ID: COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs, gives its COG categories, excluding S and R
+    11  C682     39.1%     66.2%     50,422  AY. Conserved COG ID: COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 70% of them, gives its COG categories, excluding S and R
+    12  C678     39.0%     67.3%     51,242  AY. Conserved COG ID: COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 30% of them, gives its COG categories, excluding S and R
+    13  C680     39.0%     67.1%     51,048  AY. Conserved COG ID: COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 50% of them, gives its COG categories, excluding S and R
+    14  C027     38.9%     98.0%     74,599  A. Weighted vote: linear weights, 5 neighbour(s), all categories (ORIGINAL METHOD)
+    15  C676     38.9%     67.4%     51,278  AY. Conserved COG ID: COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs, gives its COG categories, excluding S and R
+    16  C023     37.2%     93.9%     71,489  A. Weighted vote: flat weights, 4 neighbour(s), all categories
+    17  C667     36.1%     86.3%     65,703  AY. Conserved COG ID: COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs, gives its COG categories, all categories
+    18  C669     36.1%     86.2%     65,642  AY. Conserved COG ID: COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 30% of them, gives its COG categories, all categories
+    19  C671     36.1%     85.9%     65,401  AY. Conserved COG ID: COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 50% of them, gives its COG categories, all categories
+    20  C673     36.1%     84.8%     64,513  AY. Conserved COG ID: COG ID within 3 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 70% of them, gives its COG categories, all categories
+    21  C675     35.2%     86.7%     65,994  AY. Conserved COG ID: COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs, gives its COG categories, all categories
+    22  C677     35.2%     86.7%     65,972  AY. Conserved COG ID: COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 30% of them, gives its COG categories, all categories
+    23  C679     35.2%     86.5%     65,821  AY. Conserved COG ID: COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 50% of them, gives its COG categories, all categories
+    24  C681     35.2%     85.8%     65,296  AY. Conserved COG ID: COG ID within 5 genes (either side, any position) in the most contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs and >= 70% of them, gives its COG categories, all categories
+
+Original method (C027): accuracy 38.9%  coverage 98.0%
+
+Done in 1.2 min. Saved predictions_all_smorfs.tsv, combinations_results.csv, results_by_bin.csv
