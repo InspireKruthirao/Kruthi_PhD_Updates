@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Predict the COG category of every smORF from its neighbour genes with 654
+Predict the COG category of every smORF from its neighbour genes with 666
 rules, and score each rule on the smORFs whose category is known.
 
     python3 predict_function.py smorf_neighbourhoods.sqlite [--save] [--report]
@@ -13,7 +13,7 @@ rules, and score each rule on the smORFs whose category is known.
 --only    run only these groups (letters before the dot, e.g. AU) and/or rule
           IDs (e.g. C027); IDs stay the same as in the full run
 --fasta   smORF protein sequences (FASTA, may be .gz) for the ESM-2 rules
-          (AU, AV); also read from $SMORF_FASTA. Without it they predict nothing.
+          (AU, AV, AX); also read from $SMORF_FASTA. Without it they predict nothing.
 --clusters  MMseqs2 cluster TSV (representative, member; cluster_smorf_sequences.sh):
           the grouped 5-fold split (rules AR-AW) keeps each sequence cluster in
           one fold instead of each group of related neighbourhoods, so no smORF
@@ -508,6 +508,15 @@ def agree(d, first, second, exclude=()):
     p2, _ = second[0](d, **second[1])
     ok = (p1 < d.n_cats) & (p1 == p2)
     return np.where(ok, p1, d.code("NO_EVIDENCE")), np.where(ok, s1, 0.0)
+
+
+def switch(d, first, second, below, exclude=()):
+    """first (method, settings)'s prediction, but second's where first is
+    unsure (confidence < below %) or makes no call; exclude is set in both"""
+    p1, s1 = first[0](d, **first[1])
+    p2, s2 = second[0](d, **second[1])
+    use2 = (p1 >= d.n_cats) | (s1 < below - PCT_TOLERANCE)
+    return np.where(use2, p2, p1), np.where(use2, s2, s1)
 
 
 def in_operon(d, max_gap):
@@ -1806,6 +1815,19 @@ def build_combinations(d):
                  f"11 tokens (5 genes per side: COG ID, COG letters, strand, distance), {text}, mean over "
                  f"occurrences, {FOLD5}{need(cut)}", neighbourhood_transformer, cutoff=cut, split="grouped5",
                  pretrain=pretrain)
+    # AX. ESM-2 only (AU, neural network), but where it is unsure the
+    # neighbourhood decides: AT stacked ensemble (no ESM-2) or AV (with) (12)
+    esm_only = (ml_model, dict(model="mlp", split="grouped5", esm="only"))
+    for fallback, text in (((ml_ensemble, dict(split="grouped5", stack=True)),
+                            f"{ENSEMBLE_TEXT} on COG letters, strand and distance of 5 genes per side{STACK_TEXT}"),
+                           ((ml_ensemble, dict(split="grouped5", stack=True, esm="add")),
+                            f"the same ensemble plus {esm_text}")):
+        for below in (50, 60, 70):
+            for cname, ex in CATS:
+                add("AX. ESM-2, neighbourhood when unsure", f"{ML_MODELS['mlp']} on {esm_text}; where its "
+                    f"confidence is < {below}%, {text} predicts instead, {FOLD5}, {cname}", switch, exclude=ex,
+                    first=(esm_only[0], dict(esm_only[1], exclude=ex)),
+                    second=(fallback[0], dict(fallback[1], exclude=ex)), below=below)
     return combos
 
 
