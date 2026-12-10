@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Predict the COG category of every smORF from its neighbour genes with 666
+Predict the COG category of every smORF from its neighbour genes with 682
 rules, and score each rule on the smORFs whose category is known.
 
     python3 predict_function.py smorf_neighbourhoods.sqlite [--save] [--report]
@@ -419,6 +419,60 @@ def conserved(d, n=3, exclude=(), min_frac=None):
     pct = np.where(pred < d.n_cats, frac * 100, 0.0)
     if min_frac:
         pred = low_confidence(d, pred, frac < min_frac - PCT_TOLERANCE)
+    return pred, pct
+
+
+def gene_cog_codes(d):
+    """Per gene (d.info row): integer COG ID code, -1 without a COG ID; and
+    the number of COG IDs (cached)"""
+    if "cog codes" not in d.cache:
+        ids, code = np.unique(d.info["cog"].fill_null("").to_numpy(), return_inverse=True)
+        code = code.astype(np.int64)
+        if len(ids) and ids[0] == "":
+            code -= 1
+        d.cache["cog codes"] = code, len(ids) - int(len(ids) > 0 and ids[0] == "")
+    return d.cache["cog codes"]
+
+
+def conserved_cog_id(d, n=5, exclude=(), min_frac=None, min_occ=2):
+    """Rank the COG IDs within n genes (either side, any position) by the
+    share of the smORF's occurrences (contigs) they are in; the top one (ties:
+    the one closer on average; still tied: all of them) must be in >= min_occ
+    occurrences, and gives its COG categories (split vote of its genes).
+    Winner's % = that share."""
+    if d.info is None:
+        return always(d)
+    nb = d.nb
+    keep, k, _ = d.left(tuple(exclude))
+    cog, n_ids = gene_cog_codes(d)
+    keep = keep & (nb["rank"] <= n)
+    keep[keep] &= cog[nb["ent"][keep]] >= 0
+    ent, code, rank = nb["ent"][keep], nb["code"][keep], nb["rank"][keep].astype(np.int64)
+    occ, smorf, cid = nb["occ"][keep].astype(np.int64), nb["smorf"][keep].astype(np.int64), cog[nb["ent"][keep]]
+    # (occurrence, COG ID): closest rank in that occurrence
+    oc = occ * n_ids + cid
+    order = np.lexsort((rank, oc))
+    first = order[run_starts(oc[order])]
+    # (smORF, COG ID): occurrences with it, summed closest rank
+    sc = smorf[first] * n_ids + cid[first]
+    pairs, inv = np.unique(sc, return_inverse=True)
+    n_with = np.bincount(inv)
+    mean_rank = np.bincount(inv, weights=rank[first]) / n_with
+    score = n_with + 0.5 * (1 - mean_rank / (n + 1))  # proximity only breaks ties
+    p_smorf = pairs // n_ids
+    best = np.full(d.n, -np.inf)
+    np.maximum.at(best, p_smorf, score)
+    win = (np.abs(score - best[p_smorf]) < TIE_TOLERANCE) & (n_with >= min_occ)  # tied COG IDs all win
+    win_n = np.zeros(d.n)
+    win_n[p_smorf[win]] = n_with[win]
+    # categories of the winning COG IDs' genes near this smORF
+    hit = np.isin(smorf * n_ids + cid, pairs[win])
+    votes = per_smorf(d, smorf[hit] * d.n_cats + code[hit], 1.0 / k[keep][hit])
+    pred, _ = top_of(d, votes, votes > 0)
+    frac = win_n / np.maximum(np.bincount(d.occ_smorf, minlength=d.n), 1)
+    pct = np.where(pred < d.n_cats, frac * 100, 0.0)
+    if min_frac:
+        pred = low_confidence(d, pred, frac * 100 < min_frac - PCT_TOLERANCE)
     return pred, pct
 
 
@@ -1828,6 +1882,14 @@ def build_combinations(d):
                     f"confidence is < {below}%, {text} predicts instead, {FOLD5}, {cname}", switch, exclude=ex,
                     first=(esm_only[0], dict(esm_only[1], exclude=ex)),
                     second=(fallback[0], dict(fallback[1], exclude=ex)), below=below)
+    # AY. the COG ID (not category) most conserved near the smORF across its
+    # contigs, any position within n genes; no training, so no folds (16)
+    for n in (3, 5):
+        for frac in (None, 30, 50, 70):
+            both("AY. Conserved COG ID", f"COG ID within {n} genes (either side, any position) in the most "
+                 f"contigs of the smORF (ties: closer on average, then all tied ones vote), in at least 2 contigs"
+                 f"{f' and >= {frac}% of them' if frac else ''}, gives its COG categories", conserved_cog_id,
+                 n=n, min_frac=frac)
     return combos
 
 

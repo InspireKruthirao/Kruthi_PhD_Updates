@@ -1,0 +1,27 @@
+#!/bin/bash
+# Rules AY (C667-C682): the COG ID (not category) most conserved near the
+# smORF across its contigs, any position within 3 or 5 genes, gives its
+# categories. No training (no folds needed). Rerun alongside for comparison:
+# C023 (flat vote), C027/C028 (original method), C076 (genome consensus),
+# C103-C106 (category of the closest gene, conserved across genomes).
+#   qsub run_conserved_cog_rules.pbs   (from a normal login shell: /work/microbiome/users is not visible inside mqyolo)
+# Results: conserved_cog_run/
+#PBS -N predict_conserved_cog
+#PBS -P DFAZCB7230
+#PBS -l select=1:ncpus=8:mem=64gb
+#PBS -l walltime=04:00:00
+#PBS -m n
+#PBS -j oe
+#PBS -o /mnt/hpccs01/home/n12228516/Kruthi_PhD_Updates/Urban_Soil/Pixi_Env/conserved_cog_run/predict_conserved_cog.pbs.log
+
+set -eo pipefail
+ENV=/mnt/hpccs01/home/n12228516/Kruthi_PhD_Updates/Urban_Soil/Pixi_Env
+DB=/work/microbiome/users/kruthi/intermediate_results/urban_soil/Neighbourhood_Analysis_SQL/smorf_neighbourhoods.sqlite
+OUT=$ENV/conserved_cog_run
+RULES=AY,C023,C027,C028,C076,C103,C104,C105,C106
+
+mkdir -p "$OUT"
+cp "$DB" "$TMPDIR/"   # eResearch rule: read databases from the node's local disk
+cd "$OUT"
+"$ENV/.pixi/envs/default/bin/python" -u "$ENV/predict_function.py" "$TMPDIR/$(basename "$DB")" --save \
+    --only "$RULES" > predict_conserved_cog.log 2>&1
