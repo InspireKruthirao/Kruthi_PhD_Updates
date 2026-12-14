@@ -1,0 +1,5 @@
+assembly	samples	contigs	assembled_Mb	N50_kb_median	pct_bp_in_contigs_ge_10kb	genes	genes_per_contig	pct_genes_alone	pct_genes_full_5_5_window	mean_neighbours_of_10	pct_genes_partial	small_genes	pct_small_alone	pct_small_full_5_5_window	small_mean_neighbours_of_10
+long_read	58	5013608	233294.0	69.5	98.8	265392705	52.9	0.0	81.3	9.43	2.4	59556242	0.0	75.6	9.22
+long_read_MAGs_all	58	5008045	233290.0	69.5	98.8	265384976	53.0	0.0	81.3	9.43	2.4	59552853	0.0	75.6	9.22
+long_read_MAGs_mq	58	200995	35399.0	297.8	100.0	35008501	174.2	0.0	94.3	9.83	0.7	4972760	0.0	90.0	9.68
+short_read	58	237170168	143746.0	0.6	1.6	313018970	1.3	55.5	0.3	0.68	91.6	105267598	27.7	0.1	0.9

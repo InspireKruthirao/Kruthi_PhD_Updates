@@ -1,0 +1,4 @@
+MAG contigs (mq): 200,995 in 58 samples
+occurrences on MAG contigs: 487,805 of 1,609,063
+kept: smORFs 122,522 of 156,109 (78.5%), annotated smORFs 58,042 of 76,111 (76.3%), occurrences 487,805 of 1,609,063 (30.3%)
+ESM-2 embeddings: 122,522 of 156,109 written to /work/microbiome/users/kruthi/intermediate_results/urban_soil_mags/mq/esm_embeddings_esm2_t33_650M_UR50D.npz

@@ -35,6 +35,26 @@ Outputs: `/work/microbiome/users/kruthi/intermediate_results/urban_soil_mags/<al
 | 30137698 | filter + predict, all bins | 10/12/2026 |
 | 30137700 | filter + predict, medium + high quality MAGs | 10/12/2026 |
 
-## Early numbers (300-smORF test, medium + high quality MAGs)
+## Results (jobs 30137698, 30137700)
 
-31% of occurrences are on MAG contigs, but 89% of smORFs (and 89% of annotated smORFs) keep at least one occurrence. Full results to follow.
+Tables: `results_all/`, `results_mq/` (`combinations_results.csv`, `results_by_bin.csv`, logs).
+
+| | all bins | medium + high quality MAGs |
+|---|---|---|
+| smORFs kept | 156,109 of 156,109 (100%) | 122,522 (78.5%) |
+| annotated smORFs kept | 76,110 of 76,111 | 58,042 (76.3%) |
+| occurrences kept | 1,608,983 of 1,609,063 (100%) | 487,805 (30.3%) |
+
+"All bins" puts almost every contig in some SemiBin bin, so it is the same as the full run (C663 81.7% vs 81.4%): a check only. The real test is medium + high quality MAGs. Their headline accuracy (C663 81.9%) is on fewer smORFs, so compare on the **same 58,042 annotated smORFs** (full-run predictions from `Pixi_Env/switch_run_seqgroup/`):
+
+| Rule | full assemblies | MQ MAGs only | change |
+|---|---|---|---|
+| C663 (ESM-2, switch to C619 below 60% confidence) | 83.3% | 81.9% | -1.4 |
+| C619 (stacked + ESM-2) | 81.1% | 79.1% | -2.0 |
+| C595 (ESM-2 only) | 81.1% | 80.7% | -0.4 |
+| C559 (neighbourhood stacked ensemble) | 54.1% | 52.0% | -2.1 |
+| C027 (original method) | - | 37.0% (coverage 93.6%) | |
+
+The 18,069 annotated smORFs lost are harder ones: in the full run C663 gets 75.6% on them (vs 83.3% on the kept ones).
+
+**Conclusion:** keeping only medium + high quality MAGs loses about a fifth of the smORFs but only 1-2 points of accuracy on the rest; ESM-2 barely changes as it does not use neighbours. For MAG-only data (cow) the cost is mostly coverage, not accuracy.
