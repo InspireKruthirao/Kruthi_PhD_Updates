@@ -3,7 +3,8 @@
 Long-read vs short-read Urban Soil assemblies of the same 58 samples: how
 much gene neighbourhood does each keep?
 
-Per sample and assembly:
+Per sample and assembly (long read, short read, and the long-read contigs
+that are in a MAG: every SemiBin bin, and medium/high-quality MAGs only):
   contigs, assembled Mb, N50 (kb), % of bp in contigs >= 10 kb
   genes (Prodigal -p meta), genes per contig, % genes alone on their contig,
   % genes with all 5 neighbours on BOTH sides (the window the smORF
@@ -18,10 +19,14 @@ Prodigal's ID suffix (<contig>_<n>: n-th gene on the contig).
 """
 import argparse
 import subprocess
-from multiprocessing import Pool
+import sys
+from multiprocessing import get_context
 from pathlib import Path
 
 import polars as pl
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "MAGs"))
+from mag_contigs import mag_contigs  # noqa: E402
 
 BIN = "/home/n12228516/.conda/envs/kruthi/bin"
 LR_ASM = "/work/microbiome/urban_soil/data/UrbanSoilAssemblies/{s}_medaka_polypolish.fasta.PolcaCorrected.fa.gz"
@@ -47,7 +52,8 @@ def run(cmd):
 
 def contig_lengths(path):
     out = run(f"{BIN}/seqkit fx2tab -n -i -l -j 2 {path}")
-    return pl.Series([int(l.rsplit("\t", 2)[1]) for l in out.splitlines() if l])
+    rows = [l.split("\t") for l in out.splitlines() if l]
+    return pl.DataFrame({"contig": [r[0] for r in rows], "length": [int(r[1]) for r in rows]})
 
 
 def genes(path):
@@ -64,14 +70,25 @@ def genes(path):
 
 
 def stats(task):
-    sample, assembly, asm_path, gene_path = task
+    """Rows for one assembly; for long read also its MAG subsets"""
+    sample, assembly, asm_path, gene_path, mags = task   # mags: {quality: contigs of this sample}
+    contigs, g = contig_lengths(asm_path), genes(gene_path)
+    rows = [measure(sample, assembly, contigs, g)]
+    if assembly == "long_read":
+        for q, keep in mags.items():
+            keep = pl.Series(sorted(keep), dtype=pl.String)
+            rows.append(measure(sample, f"long_read_MAGs_{q}", contigs.filter(pl.col("contig").is_in(keep)),
+                                g.filter(pl.col("contig").is_in(keep))))
+    return rows
+
+
+def measure(sample, assembly, contigs, g):
     row = {"sample": sample, "assembly": assembly}
-    lengths = contig_lengths(asm_path).sort(descending=True)
+    lengths = contigs["length"].sort(descending=True)
     total = int(lengths.sum())
     n50 = int(lengths.filter(lengths.cum_sum() >= total / 2)[0]) if total else 0
     row.update(contigs=len(lengths), bp=total, n50=n50,
                bp_in_long_contigs=int(lengths.filter(lengths >= LONG_CONTIG).sum()))
-    g = genes(gene_path)
     g = g.with_columns(on_contig=pl.len().over("contig"))
     g = g.with_columns(up=pl.min_horizontal(pl.col("n") - 1, WINDOW),
                        down=pl.min_horizontal(pl.col("on_contig") - pl.col("n"), WINDOW))
@@ -107,16 +124,20 @@ def main():
     ap.add_argument("--cpus", type=int, default=16)
     ap.add_argument("--out", default="contig_stats")
     a = ap.parse_args()
+    mags = {q: mag_contigs(q) for q in ("all", "mq")}
     tasks = []
     for s, sr in samples():
-        tasks.append((s, "long_read", LR_ASM.format(s=s), LR_GENES.format(s=s)))
-        tasks.append((s, "short_read", SR_ASM.format(sr=sr), SR_GENES.format(s=s)))
-    missing = [p for t in tasks for p in t[2:] if not Path(p).exists()]
+        tasks.append((s, "long_read", LR_ASM.format(s=s), LR_GENES.format(s=s),
+                      {q: m.get(s, set()) for q, m in mags.items()}))
+        tasks.append((s, "short_read", SR_ASM.format(sr=sr), SR_GENES.format(s=s), {}))
+    missing = [p for t in tasks for p in t[2:4] if not Path(p).exists()]
     if missing:
         raise SystemExit(f"{len(missing)} input files missing, e.g. {missing[:3]}")
-    print(f"{len(tasks)} assemblies ({len(tasks) // 2} samples), {a.cpus} at a time", flush=True)
-    with Pool(a.cpus) as pool:
-        per = pl.DataFrame(pool.map(stats, tasks, chunksize=1)).sort("sample", "assembly")
+    print(f"{len(tasks)} assemblies ({len(tasks) // 2} samples), {a.cpus} at a time; MAG contigs: "
+          + ", ".join(f"{q} {sum(map(len, m.values())):,}" for q, m in mags.items()), flush=True)
+    # spawn, not fork: forking after polars has started its thread pool deadlocks the workers
+    with get_context("spawn").Pool(a.cpus) as pool:
+        per = pl.DataFrame([r for rows in pool.map(stats, tasks, chunksize=1) for r in rows]).sort("sample", "assembly")
     per.write_csv(f"{a.out}_per_sample.tsv", separator="\t")
     pooled = (per.group_by("assembly")
               .agg(pl.len().alias("samples"), pl.col("n50").median().alias("n50_kb_median") / 1000,
