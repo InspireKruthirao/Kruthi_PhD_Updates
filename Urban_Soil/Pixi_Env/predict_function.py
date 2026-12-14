@@ -4,42 +4,49 @@ Predict the COG category of every smORF from its neighbour genes with 682
 rules, and score each rule on the smORFs whose category is known.
 
     python3 predict_function.py smorf_neighbourhoods.sqlite [--save] [--report]
-                                [--only AU,AW,C027] [--fasta smorfs.faa.gz]
+        [--only AU,AW,C027] [--fasta smorfs.faa.gz] [--clusters clusters.tsv]
 
---save    predictions_all_smorfs.tsv (smORF x rule), combinations_results.csv
-          (accuracy and coverage per rule), results_by_bin.csv
---report  report.txt (random forest by confidence; rules compared one setting
-          at a time), random_forest_predictions.tsv, one_factor_comparisons.tsv
---only    run only these groups (letters before the dot, e.g. AU) and/or rule
-          IDs (e.g. C027); IDs stay the same as in the full run
---fasta   smORF protein sequences (FASTA, may be .gz) for the ESM-2 rules
-          (AU, AV, AX); also read from $SMORF_FASTA. Without it they predict nothing.
---clusters  MMseqs2 cluster TSV (representative, member; cluster_smorf_sequences.sh):
-          the grouped 5-fold split (rules AR-AW) keeps each sequence cluster in
-          one fold instead of each group of related neighbourhoods, so no smORF
-          is tested against a similar sequence it was trained on
+  --save      predictions_all_smorfs.tsv (smORF x rule), combinations_results.csv
+              (accuracy and coverage per rule), results_by_bin.csv
+  --report    report.txt (random forest by confidence; rules compared one setting
+              at a time), random_forest_predictions.tsv, one_factor_comparisons.tsv
+  --only      run only these groups (letters before the dot, e.g. AU) and/or rule
+              IDs (e.g. C027); IDs stay the same as in the full run
+  --fasta     smORF protein sequences (FASTA, may be .gz) for the ESM-2 rules
+              (AU, AV, AX); also read from $SMORF_FASTA. Without it they predict nothing.
+  --clusters  MMseqs2 cluster TSV (representative, member; cluster_smorf_sequences.sh):
+              the grouped 5-fold split (rules AR-AW) keeps each sequence cluster in
+              one fold, so no smORF is tested against a similar sequence it was trained on
 
-The transformer rules (AU, AV, AW) need the pixi environment "transformer"
+The transformer rules (AU, AV, AW, AX) need the pixi environment "transformer"
 (pytorch + transformers; a GPU makes them much faster):
     pixi run -e transformer python predict_function.py ...
 
-Input (from smorf_neighbourhoods_sqlite.py): one row per smORF with a JSON
-list of occurrences: neighbour genes as [rank, [COG letters]], neighbour_info
-(side, same strand, distance, gap, COG ID) and target_categories.
+Input (from smorf_neighbourhoods_sqlite.py): one row per smORF with a JSON list
+of occurrences: neighbour genes as [rank, [COG letters]], neighbour_info (side,
+same strand, distance, gap, COG ID) and target_categories.
 C027/C028 are the original method. Add new rules at the end of build_combinations().
+
+Layout of this file:
+  1. load the database        5. similar neighbourhoods   9. the list of rules
+  2. small helpers            6. train/test splits       10. predict and evaluate
+  3. vote-based rules         7. machine learning        11. report
+  4. gene-position rules      8. transformers            12. command line
 """
 
+import argparse
 import contextlib
 import gzip
+import importlib.util
 import inspect
 import os
 import random
 import sqlite3
-import sys
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import cached_property
 
 import numpy as np
 import polars as pl
@@ -48,8 +55,7 @@ SR = ("S", "R")
 NO_CALL = ["NO_EVIDENCE", "UNRESOLVED", "LOW_CONFIDENCE", "TOO_FEW_OCCURRENCES"]
 # groups by the winner's share of the vote: name, lowest share in %
 TIERS = (("vote >=50%", 50), ("vote 40-50%", 40), ("vote 30-40%", 30), ("vote <30%", 0))
-TIE_TOLERANCE = 1e-9
-PCT_TOLERANCE = 1e-9  # 50% may come out as 49.99999999999999
+EPS = 1e-9            # ties and cutoffs: 50% may come out as 49.99999999999999
 SIM_TOLERANCE = 1e-6  # similarity 0 may come out as 3e-08 (Annoy rounds)
 
 MAX_RANK = 10
@@ -60,7 +66,10 @@ WEIGHTS = {  # weight of the neighbour at each rank (1 = closest)
     "very_steep": {r: 0.25 ** (r - 1) for r in range(1, MAX_RANK + 1)},               # 1, .25, .06, ...
 }
 
-# JSON rewritten as objects so that polars can parse it
+
+# ==== 1. Load the database ===================================================
+
+# The JSON is rewritten as objects so that polars can parse it fast
 NEIGHBOUR = (r"\[(\d+), \[([^\]]*)\]\]", r'{"rank":${1},"cats":[${2}]}')
 OCCS_TYPE = pl.List(pl.Struct({
     "neighbours": pl.List(pl.Struct({"rank": pl.Int64, "cats": pl.List(pl.String)})),
@@ -72,33 +81,34 @@ INFO_TYPE = pl.List(pl.Struct({"neighbour_info": pl.List(pl.Struct(
     {"side": pl.String, "same": pl.Int8, "dist": pl.Int64, "gap": pl.Int64, "cog": pl.String}))}))
 
 
-# ---------------------------------------------------------------- data ----
-
 @dataclass
 class Data:
-    """The database in memory. Categories are integer codes (indices into
-    labels). nb: one entry per (neighbour gene, category) with smorf, occ, ent
-    (gene), rank, code, key (smorf * n_cats + code), ncat (categories of the
-    gene) and ord (position of the gene by rank)."""
-    smorfs: pl.DataFrame  # smorf, bin, smorf_id, known_category, annotated
+    """The database in memory. Categories are integer codes (indices into labels).
+
+    nb has one entry per (neighbour gene, category): smorf, occ, ent (gene),
+    rank, code, key (smorf * n_cats + code), ncat (categories of the gene) and
+    ord (position of the gene by rank)."""
+    smorfs: pl.DataFrame   # smorf, bin, smorf_id, known_category, annotated
     targets: pl.DataFrame  # smorf, cat: known categories
-    labels: list          # categories, then NO_CALL
+    labels: list           # categories, then NO_CALL
     n_cats: int
     occ_smorf: np.ndarray  # smORF of each occurrence
     nb: dict
-    nb_by_rank: dict      # nb sorted by rank within each occurrence
+    nb_by_rank: dict       # nb sorted by rank within each occurrence
     db_path: str = ""
-    info: dict = None     # per gene: occ, side, same, dist, gap, cog (None if not in the database)
+    info: dict = None      # per gene: occ, side, same, dist, gap, cog (None if not in the database)
+    fasta: str = ""        # smORF protein sequences for the ESM-2 rules
+    clusters: str = ""     # MMseqs2 cluster TSV for the grouped 5-fold split
     cache: dict = field(default_factory=dict)
-    _left: dict = field(default_factory=dict)
-    _voters: dict = field(default_factory=dict)
-    _counts: dict = field(default_factory=dict)
-    fasta: str = ""       # smORF protein sequences for the ESM-2 rules
-    clusters: str = ""    # MMseqs2 cluster TSV: grouped 5-fold also keeps these together
 
     @property
     def n(self):
         return self.smorfs.height
+
+    @cached_property
+    def n_occ(self):
+        """Occurrences per smORF"""
+        return np.bincount(self.occ_smorf, minlength=self.n)
 
     def code(self, label):
         return self.labels.index(label)
@@ -107,46 +117,50 @@ class Data:
         return np.array([c in exclude for c in self.labels[:self.n_cats]])[codes]
 
     def left(self, exclude):
-        """Per nb entry with exclude dropped: kept?, categories left on the
-        gene (k), index in vote_table (vote)"""
-        if exclude not in self._left:
+        """Per nb entry with `exclude` dropped: kept?, categories left on the
+        gene (k), and its index in vote_table (vote). Cached."""
+        key = ("left", tuple(exclude))
+        if key not in self.cache:
             nb = self.nb
             keep = ~self.excluded(nb["code"], exclude)
             starts = run_starts(nb["ent"])
-            k = np.repeat(np.add.reduceat(keep.astype(np.int32), starts), np.diff(np.r_[starts, len(keep)]))
+            k = np.repeat(np.add.reduceat(keep.astype(np.int32), starts), run_lengths(starts, len(keep)))
             vote = (nb["rank"].astype(np.int32) * (nb["ncat"].max() + 1) + k) * self.n_cats + nb["code"]
-            self._left[exclude] = keep, k, vote
-        return self._left[exclude]
+            self.cache[key] = keep, k, vote
+        return self.cache[key]
 
     def voters(self, n, exclude, multi, columns):
-        """columns (plus vote) of the nb entries that vote; the last two are cached"""
-        sel = (n, exclude, multi == "ignore", columns)
-        if sel not in self._voters:
+        """`columns` (plus vote) of the nb entries that vote; the last two
+        selections are kept"""
+        sel = (n, tuple(exclude), multi == "ignore", columns)
+        recent = self.cache.setdefault("voters", {})
+        if sel not in recent:
             keep, k, vote = self.left(exclude)
             keep = keep & (self.nb["rank"] <= n)
             if multi == "ignore":
                 keep &= k == 1
-            if len(self._voters) == 2:
-                del self._voters[next(iter(self._voters))]
-            self._voters[sel] = select({**self.nb, "vote": vote}, keep, columns + ("vote",))
-        return dict(self._voters[sel])
+            if len(recent) == 2:
+                del recent[next(iter(recent))]
+            recent[sel] = subset({**self.nb, "vote": vote}, keep, columns + ("vote",))
+        return dict(recent[sel])
 
     def counts(self, exclude):
-        """Kept nb entries counted by (key, rank, k)"""
-        if exclude not in self._counts:
+        """Kept nb entries counted by (key, rank, k). Cached."""
+        ckey = ("counts", tuple(exclude))
+        if ckey not in self.cache:
             keep, _, vote = self.left(exclude)
             ks = self.nb["ncat"].max() + 1
             rk = vote[keep] // self.n_cats
             both, n = np.unique(self.nb["key"][keep] * ((MAX_RANK + 1) * ks) + rk, return_counts=True)
             key, rk = np.divmod(both, (MAX_RANK + 1) * ks)
             rank, k = np.divmod(rk, ks)
-            self._counts[exclude] = {"key": key, "rank": rank, "k": k,
-                                     "vote": rk * self.n_cats + key % self.n_cats, "n": n}
-        return self._counts[exclude]
+            self.cache[ckey] = {"key": key, "rank": rank, "k": k, "vote": rk * self.n_cats + key % self.n_cats,
+                                "n": n}
+        return self.cache[ckey]
 
 
 def parse(raw, pattern, dtype):
-    """Parse the JSON of raw in 64 chunks, in parallel"""
+    """Parse the JSON column of raw in 64 chunks, in parallel"""
     step = -(-raw.height // 64)
     return pl.concat([raw.slice(i, step).lazy().select(
         "smorf", pl.col("json").str.replace_all(*pattern).str.json_decode(dtype).alias("o"))
@@ -161,6 +175,7 @@ def load_db(db_path):
     ).fetchall(), schema=["bin", "smorf_id", "json"], orient="row").with_row_index("smorf")
     conn.close()
 
+    # one row per (neighbour gene, category)
     occs = parse(raw, NEIGHBOUR, OCCS_TYPE).with_row_index("occ").unnest("o")
     nb = (occs.lazy().select("smorf", "occ", "neighbours")
           .explode("neighbours", empty_as_null=True).drop_nulls("neighbours")
@@ -186,7 +201,7 @@ def load_db(db_path):
     d = Data(smorfs, targets, cats + NO_CALL, len(cats), occs["smorf"].to_numpy(),
              as_numpy(nb), as_numpy(nb.sort("occ", "ord", maintain_order=True)), db_path)
 
-    # gene strands, distances and COG IDs
+    # gene strands, distances and COG IDs (one row per gene, same order as ent)
     if raw.height and len(d.nb["ent"]):
         info = (parse(raw, INFO, INFO_TYPE).with_row_index("occ").unnest("o")
                 .explode("neighbour_info", empty_as_null=True).drop_nulls("neighbour_info")
@@ -202,11 +217,36 @@ def load_db(db_path):
     return d
 
 
-# -------------------------------------------------------- vote helpers ----
+# ==== 2. Small helpers =======================================================
 
 def run_starts(a):
     """Where each run of equal values starts"""
     return np.flatnonzero(np.r_[True, a[1:] != a[:-1]]) if len(a) else np.zeros(0, dtype=int)
+
+
+def run_lengths(starts, n):
+    """Length of each run, from its start positions (n = total length)"""
+    return np.diff(np.r_[starts, n])
+
+
+def is_top(x, starts):
+    """Per entry: equal to the largest x of its run"""
+    return np.abs(x - np.repeat(np.maximum.reduceat(x, starts), run_lengths(starts, len(x)))) < EPS
+
+
+def seeded_shuffle(items):
+    """items as a list in a fixed random order (the order depends only on the length)"""
+    items = list(items)
+    random.Random(FOREST_SEED).shuffle(items)
+    return items
+
+
+def subset(arrays, keep, columns):
+    """columns of arrays at the rows where keep is True"""
+    if keep.all():
+        return {c: arrays[c] for c in columns}
+    keep = np.flatnonzero(keep)
+    return {c: arrays[c].take(keep) for c in columns}
 
 
 def per_smorf(d, key, weights=None):
@@ -214,9 +254,64 @@ def per_smorf(d, key, weights=None):
     return np.bincount(key, weights=weights, minlength=d.n * d.n_cats).reshape(d.n, d.n_cats)
 
 
+def always(d, category="NO_EVIDENCE", exclude=()):
+    """The same answer for every smORF (also the "always predict X" control)"""
+    return np.full(d.n, d.code(category)), np.zeros(d.n)
+
+
+def apply_cutoff(d, pred, score, cutoff):
+    """LOW_CONFIDENCE where a prediction's score is below cutoff"""
+    if not cutoff:
+        return pred
+    return np.where((pred < d.n_cats) & (score < cutoff - EPS), d.code("LOW_CONFIDENCE"), pred)
+
+
+def pct(a, b):
+    return f"{a / b * 100:.1f}" if b else ""
+
+
+def cpus():
+    """CPUs for this job (PBS NCPUS if set)"""
+    if os.environ.get("NCPUS", "").isdigit():
+        return max(int(os.environ["NCPUS"]), 1)
+    try:
+        return max(len(os.sched_getaffinity(0)), 1)
+    except AttributeError:
+        return os.cpu_count() or 1
+
+
+def have(module, rules):
+    """Is the module installed? If not, say which rules predict nothing"""
+    if importlib.util.find_spec(module) is not None:
+        return True
+    print(f"  ({module} not installed: {rules} predict nothing)", flush=True)
+    return False
+
+
+# ---- picking the winning category --------------------------------------------
+# Votes are given as totals x at sorted unique keys (group * n_cats + code);
+# a group is usually a smORF.
+
+def pick(d, keys, x, n_groups):
+    """Winner per group: (code, winner's % of the votes); UNRESOLVED on a tie,
+    NO_EVIDENCE without votes"""
+    g = keys // d.n_cats
+    pred = np.full(n_groups, d.code("NO_EVIDENCE"))
+    pct_ = np.zeros(n_groups)
+    if not len(g):
+        return pred, pct_
+    starts = run_starts(g)
+    win = is_top(x, starts)
+    nwin = np.add.reduceat(win.astype(int), starts)
+    winner = np.maximum.reduceat(np.where(win, keys % d.n_cats, -1), starts)
+    voted = g[starts]
+    pred[voted] = np.where(nwin == 1, winner, d.code("UNRESOLVED"))
+    pct_[voted] = np.maximum.reduceat(x, starts) / np.add.reduceat(x, starts) * 100
+    return pred, pct_
+
+
 def resolve(d, key, v, n_groups):
-    """Winner per group from votes v at key (group * n_cats + code): (code,
-    winner's %); UNRESOLVED on a tie, NO_EVIDENCE without votes"""
+    """As pick, from single votes v at (unsorted, repeated) keys"""
     votes = np.bincount(key, weights=v, minlength=n_groups * d.n_cats)
     present = np.zeros(n_groups * d.n_cats, dtype=bool)
     present[key] = True
@@ -224,26 +319,25 @@ def resolve(d, key, v, n_groups):
     return pick(d, keys, votes[keys], n_groups)
 
 
-def pick(d, keys, x, n_groups):
-    """As resolve, from totals x at sorted unique keys"""
+def break_ties(d, keys, x, score, pred):
+    """Where pred is UNRESOLVED: the tied category with the highest score, if only one"""
+    if not len(keys):
+        return pred
     g = keys // d.n_cats
-    if not len(g):
-        return np.full(n_groups, d.code("NO_EVIDENCE")), np.zeros(n_groups)
     starts = run_starts(g)
-    top = np.maximum.reduceat(x, starts)
-    win = np.abs(x - np.repeat(top, np.diff(np.r_[starts, len(g)]))) < TIE_TOLERANCE
+    tied = is_top(x, starts)
+    win = tied & is_top(np.where(tied, score, -np.inf), starts)
     nwin = np.add.reduceat(win.astype(int), starts)
     winner = np.maximum.reduceat(np.where(win, keys % d.n_cats, -1), starts)
     voted = g[starts]
-    pred = np.full(n_groups, d.code("NO_EVIDENCE"))
-    pred[voted] = np.where(nwin == 1, winner, d.code("UNRESOLVED"))
-    pct = np.zeros(n_groups)
-    pct[voted] = top / np.add.reduceat(x, starts) * 100
-    return pred, pct
+    fix = (pred[voted] == d.code("UNRESOLVED")) & (nwin == 1)
+    pred = pred.copy()
+    pred[voted[fix]] = winner[fix]
+    return pred
 
 
 def margin(d, keys, x, n_groups):
-    """Winner's minus runner-up's % of the votes (totals x at sorted unique keys)"""
+    """Winner's minus runner-up's % of the votes"""
     out = np.zeros(n_groups)
     if not len(keys):
         return out
@@ -257,31 +351,18 @@ def margin(d, keys, x, n_groups):
     return out
 
 
-def break_ties(d, keys, x, score, pred):
-    """Where pred is UNRESOLVED: the tied category with the highest score, if only one"""
-    if not len(keys):
-        return pred
-    g = keys // d.n_cats
-    starts = run_starts(g)
-    size = np.diff(np.r_[starts, len(g)])
-    tied = np.abs(x - np.repeat(np.maximum.reduceat(x, starts), size)) < TIE_TOLERANCE
-    s = np.where(tied, score, -np.inf)
-    win = tied & (np.abs(s - np.repeat(np.maximum.reduceat(s, starts), size)) < TIE_TOLERANCE)
-    nwin = np.add.reduceat(win.astype(int), starts)
-    winner = np.maximum.reduceat(np.where(win, keys % d.n_cats, -1), starts)
-    voted = g[starts]
-    fix = (pred[voted] == d.code("UNRESOLVED")) & (nwin == 1)
-    pred = pred.copy()
-    pred[voted[fix]] = winner[fix]
-    return pred
+def top_of(d, score, eligible):
+    """Highest-scoring eligible category per smORF (matrix input): (code, column)"""
+    s = np.where(eligible, score, -np.inf)
+    any_ = eligible.any(axis=1)
+    top = np.where(any_, s.max(axis=1), 0.0)
+    win = eligible & (np.abs(s - top[:, None]) < EPS)
+    pred = np.where(win.sum(axis=1) == 1, s.argmax(axis=1), d.code("UNRESOLVED"))
+    return np.where(any_, pred, d.code("NO_EVIDENCE")), s.argmax(axis=1)
 
 
-def select(arrays, keep, columns):
-    if keep.all():
-        return {c: arrays[c] for c in columns}
-    keep = np.flatnonzero(keep)
-    return {c: arrays[c].take(keep) for c in columns}
-
+# ==== 3. Vote-based rules ====================================================
+# Every rule returns (predicted code, winner's % or confidence) per smORF.
 
 def vote_table(d, weights, multi, background):
     """Vote by (rank, k, code): rank weight, / k if "split", / background"""
@@ -295,21 +376,16 @@ def vote_table(d, weights, multi, background):
 
 
 def tally(d, weights, n, exclude, multi, background, columns=("key",)):
-    x = d.voters(n, tuple(exclude), multi, columns)
+    """The voting nb entries (columns) with their vote v"""
+    x = d.voters(n, exclude, multi, columns)
     x["v"] = vote_table(d, weights, multi, background).take(x.pop("vote"))
     return x
 
 
-def always(d, label="NO_EVIDENCE"):
-    return np.full(d.n, d.code(label)), np.zeros(d.n)
+def rank_weight(d, curve):
+    """Weight of every nb entry by its rank"""
+    return np.array([0.0] + [WEIGHTS[curve][r] for r in range(1, MAX_RANK + 1)])[d.nb["rank"]]
 
-
-def low_confidence(d, pred, low):
-    return np.where((pred < d.n_cats) & low, d.code("LOW_CONFIDENCE"), pred)
-
-
-# --------------------------------------------------------- the methods ----
-# each returns (predicted code, winner's %) per smORF
 
 def weighted_vote(d, curve="linear", n=5, exclude=(), multi="split",
                   background=None, cutoff=None, min_occ=None, margin_cutoff=None, tiebreak=None):
@@ -318,40 +394,39 @@ def weighted_vote(d, curve="linear", n=5, exclude=(), multi="split",
     needs >= cutoff %. min_occ: votes from >= min_occ occurrences.
     margin_cutoff: winner needs >= this % more than the runner-up. tiebreak:
     "closest" (closest gene's category) or "common" (most common among neighbours)."""
-    c = d.counts(tuple(exclude))
+    c = d.counts(exclude)
     use = c["rank"] <= n
     if multi == "ignore":
         use &= c["k"] == 1
-    c = select(c, use, ("key", "vote", "n"))
+    c = subset(c, use, ("key", "vote", "n"))
     v = vote_table(d, WEIGHTS[curve], multi, background).take(c["vote"]) * c["n"]
     starts = run_starts(c["key"])
     keys, totals = c["key"][starts], np.add.reduceat(v, starts) if len(v) else v
-    pred, pct = pick(d, keys, totals, d.n)
+    pred, pct_ = pick(d, keys, totals, d.n)
     if tiebreak == "closest":
-        x = d.voters(n, tuple(exclude), multi, ("key", "rank"))
+        x = d.voters(n, exclude, multi, ("key", "rank"))
         closest = np.full(d.n * d.n_cats, MAX_RANK + 1)
         np.minimum.at(closest, x["key"], x["rank"])
         pred = break_ties(d, keys, totals, -closest[keys].astype(float), pred)
     elif tiebreak == "common":
         common = np.bincount(d.nb["code"][d.nb["rank"] <= n], minlength=d.n_cats).astype(float)
         pred = break_ties(d, keys, totals, common[keys % d.n_cats], pred)
-    if cutoff:
-        pred = low_confidence(d, pred, pct < cutoff - PCT_TOLERANCE)
+    pred = apply_cutoff(d, pred, pct_, cutoff)
     if margin_cutoff:
-        pred = low_confidence(d, pred, margin(d, keys, totals, d.n) < margin_cutoff - PCT_TOLERANCE)
+        pred = apply_cutoff(d, pred, margin(d, keys, totals, d.n), margin_cutoff)
     if min_occ:
-        x = d.voters(n, tuple(exclude), multi, ("smorf", "occ"))
+        x = d.voters(n, exclude, multi, ("smorf", "occ"))
         few = np.bincount(x["smorf"][run_starts(x["occ"])], minlength=d.n) < min_occ
         pred = np.where(few, d.code("TOO_FEW_OCCURRENCES"), pred)
-        pct = np.where(few, 0.0, pct)
-    return pred, pct
+        pct_ = np.where(few, 0.0, pct_)
+    return pred, pct_
 
 
 def majority(d, n=5, k=4, exclude=()):
     """Most common category among the n closest neighbours of all
     occurrences, if >= k/n of them have it (ties: first counted)"""
     nb = d.nb_by_rank
-    key, ent = select(nb, (nb["ord"] < n) & ~d.excluded(nb["code"], exclude), ("key", "ent")).values()
+    key, ent = subset(nb, (nb["ord"] < n) & ~d.excluded(nb["code"], exclude), ("key", "ent")).values()
     total = np.bincount(key[run_starts(ent)] // d.n_cats, minlength=d.n)
     counts = per_smorf(d, key)
     first = np.full(d.n * d.n_cats, len(key))
@@ -359,8 +434,8 @@ def majority(d, n=5, k=4, exclude=()):
     top = counts.max(axis=1)
     top_cat = np.where(counts == top[:, None], first.reshape(d.n, d.n_cats), len(key)).argmin(axis=1)
     share = np.divide(top, total, out=np.zeros(d.n), where=total > 0)
-    agree = (total > 0) & (share >= k / n)
-    return np.where(agree, top_cat, d.code("NO_EVIDENCE")), np.where(agree, share * 100, 0.0)
+    ok = (total > 0) & (share >= k / n)
+    return np.where(ok, top_cat, d.code("NO_EVIDENCE")), np.where(ok, share * 100, 0.0)
 
 
 def consensus(d, curve="linear", n=5, exclude=()):
@@ -373,9 +448,47 @@ def consensus(d, curve="linear", n=5, exclude=()):
     return resolve(d, smorf.astype(np.int64) * d.n_cats + occ_pred[made], np.ones(made.sum()), d.n)
 
 
-def control_always(d, category, exclude=()):
-    return always(d, category)
+def presence(d, n, exclude):
+    """smORF x category: occurrences with the category within rank n. Cached."""
+    key = ("presence", n, tuple(exclude))
+    if key not in d.cache:
+        nb = d.nb
+        keep = (nb["rank"] <= n) & ~d.excluded(nb["code"], exclude)
+        pair = np.unique(nb["occ"][keep].astype(np.int64) * d.n_cats + nb["code"][keep])
+        sk = d.occ_smorf[pair // d.n_cats].astype(np.int64) * d.n_cats + pair % d.n_cats
+        d.cache[key] = per_smorf(d, sk)
+    return d.cache[key]
 
+
+def conserved(d, n=3, exclude=(), min_frac=None):
+    """Category within rank n in the most occurrences (if in >= min_frac)"""
+    count = presence(d, n, exclude)
+    pred, col = top_of(d, count, count > 0)
+    frac = count[np.arange(d.n), col] / np.maximum(d.n_occ, 1)
+    pct_ = np.where(pred < d.n_cats, frac * 100, 0.0)
+    return apply_cutoff(d, pred, frac, min_frac), pct_
+
+
+def enriched(d, n=3, exclude=(), min_genomes=2):
+    """Category most enriched within rank n compared with all occurrences"""
+    count = presence(d, n, exclude)
+    frac = count / np.maximum(d.n_occ, 1)[:, None]
+    background = count.sum(axis=0) / max(d.n_occ.sum(), 1)
+    enrichment = np.divide(frac, background, out=np.zeros_like(frac), where=background > 0)
+    pred, col = top_of(d, enrichment, count >= min_genomes)
+    return pred, np.where(pred < d.n_cats, frac[np.arange(d.n), col] * 100, 0.0)
+
+
+def conserved_vote(d, curve="very_steep", n=3, exclude=()):
+    """Weighted vote times the share of occurrences that have the category"""
+    x = tally(d, WEIGHTS[curve], n, exclude, "split", None)
+    count = presence(d, n, exclude)
+    scaled = (per_smorf(d, x["key"], x["v"]) * (count / np.maximum(d.n_occ, 1)[:, None])).ravel()
+    keys = np.flatnonzero(count.ravel() > 0)
+    return pick(d, keys, scaled[keys], d.n)
+
+
+# ---- controls and combinations of rules ---------------------------------------
 
 def control_random(d, categories, freqs, rng, exclude=()):
     """A random category, weighted by how common it is"""
@@ -385,52 +498,36 @@ def control_random(d, categories, freqs, rng, exclude=()):
 def control_shuffled(d, rng, exclude=()):
     """The original method on another random smORF's neighbours"""
     other = np.array([rng.randrange(d.n) for _ in range(d.n)])
-    pred, pct = weighted_vote(d)
-    return pred[other], pct[other]
+    pred, pct_ = weighted_vote(d)
+    return pred[other], pct_[other]
 
 
-def presence(d, n, exclude):
-    """smORF x category: occurrences with the category within rank n; and
-    occurrences per smORF (cached)"""
-    key = ("presence", n, tuple(exclude))
-    if key not in d.cache:
-        nb = d.nb
-        keep = (nb["rank"] <= n) & ~d.excluded(nb["code"], exclude)
-        pair = np.unique(nb["occ"][keep].astype(np.int64) * d.n_cats + nb["code"][keep])
-        sk = d.occ_smorf[pair // d.n_cats].astype(np.int64) * d.n_cats + pair % d.n_cats
-        d.cache[key] = per_smorf(d, sk), np.bincount(d.occ_smorf, minlength=d.n)
-    return d.cache[key]
+def agree(d, first, second, exclude=()):
+    """Predict only where two (method, settings) agree"""
+    p1, s1 = first[0](d, **first[1])
+    p2, _ = second[0](d, **second[1])
+    ok = (p1 < d.n_cats) & (p1 == p2)
+    return np.where(ok, p1, d.code("NO_EVIDENCE")), np.where(ok, s1, 0.0)
 
 
-def top_of(d, score, eligible):
-    """Highest-scoring eligible category per row: (code, column)"""
-    s = np.where(eligible, score, -np.inf)
-    top = np.where(eligible.any(axis=1), s.max(axis=1), 0.0)
-    win = eligible & (np.abs(s - top[:, None]) < TIE_TOLERANCE)
-    pred = np.where(win.sum(axis=1) == 1, s.argmax(axis=1), d.code("UNRESOLVED"))
-    return np.where(eligible.any(axis=1), pred, d.code("NO_EVIDENCE")), s.argmax(axis=1)
+def switch(d, first, second, below, exclude=()):
+    """first (method, settings)'s prediction, but second's where first is
+    unsure (confidence < below %) or makes no call"""
+    p1, s1 = first[0](d, **first[1])
+    p2, s2 = second[0](d, **second[1])
+    use2 = (p1 >= d.n_cats) | (s1 < below - EPS)
+    return np.where(use2, p2, p1), np.where(use2, s2, s1)
 
 
-def conserved(d, n=3, exclude=(), min_frac=None):
-    """Category within rank n in the most occurrences (if in >= min_frac)"""
-    count, n_occ = presence(d, n, exclude)
-    pred, col = top_of(d, count, count > 0)
-    frac = count[np.arange(d.n), col] / np.maximum(n_occ, 1)
-    pct = np.where(pred < d.n_cats, frac * 100, 0.0)
-    if min_frac:
-        pred = low_confidence(d, pred, frac < min_frac - PCT_TOLERANCE)
-    return pred, pct
-
+# ==== 4. Gene-position rules (strand, distance, COG ID; need neighbour_info) =
 
 def gene_cog_codes(d):
-    """Per gene (d.info row): integer COG ID code, -1 without a COG ID; and
-    the number of COG IDs (cached)"""
+    """Per gene: integer COG ID code (-1 without a COG ID), and the number of COG IDs. Cached."""
     if "cog codes" not in d.cache:
         ids, code = np.unique(d.info["cog"].fill_null("").to_numpy(), return_inverse=True)
         code = code.astype(np.int64)
-        if len(ids) and ids[0] == "":
-            code -= 1
-        d.cache["cog codes"] = code, len(ids) - int(len(ids) > 0 and ids[0] == "")
+        blank = len(ids) > 0 and ids[0] == ""
+        d.cache["cog codes"] = code - int(blank), len(ids) - int(blank)
     return d.cache["cog codes"]
 
 
@@ -443,37 +540,34 @@ def conserved_cog_id(d, n=5, exclude=(), min_frac=None, min_occ=2):
     if d.info is None:
         return always(d)
     nb = d.nb
-    keep, k, _ = d.left(tuple(exclude))
+    keep, k, _ = d.left(exclude)
     cog, n_ids = gene_cog_codes(d)
     keep = keep & (nb["rank"] <= n)
     keep[keep] &= cog[nb["ent"][keep]] >= 0
-    ent, code, rank = nb["ent"][keep], nb["code"][keep], nb["rank"][keep].astype(np.int64)
+    code, rank = nb["code"][keep], nb["rank"][keep].astype(np.int64)
     occ, smorf, cid = nb["occ"][keep].astype(np.int64), nb["smorf"][keep].astype(np.int64), cog[nb["ent"][keep]]
     # (occurrence, COG ID): closest rank in that occurrence
     oc = occ * n_ids + cid
     order = np.lexsort((rank, oc))
     first = order[run_starts(oc[order])]
-    # (smORF, COG ID): occurrences with it, summed closest rank
-    sc = smorf[first] * n_ids + cid[first]
-    pairs, inv = np.unique(sc, return_inverse=True)
+    # (smORF, COG ID): occurrences with it, mean closest rank
+    pairs, inv = np.unique(smorf[first] * n_ids + cid[first], return_inverse=True)
     n_with = np.bincount(inv)
     mean_rank = np.bincount(inv, weights=rank[first]) / n_with
     score = n_with + 0.5 * (1 - mean_rank / (n + 1))  # proximity only breaks ties
     p_smorf = pairs // n_ids
     best = np.full(d.n, -np.inf)
     np.maximum.at(best, p_smorf, score)
-    win = (np.abs(score - best[p_smorf]) < TIE_TOLERANCE) & (n_with >= min_occ)  # tied COG IDs all win
+    win = (np.abs(score - best[p_smorf]) < EPS) & (n_with >= min_occ)  # tied COG IDs all win
     win_n = np.zeros(d.n)
     win_n[p_smorf[win]] = n_with[win]
     # categories of the winning COG IDs' genes near this smORF
     hit = np.isin(smorf * n_ids + cid, pairs[win])
     votes = per_smorf(d, smorf[hit] * d.n_cats + code[hit], 1.0 / k[keep][hit])
     pred, _ = top_of(d, votes, votes > 0)
-    frac = win_n / np.maximum(np.bincount(d.occ_smorf, minlength=d.n), 1)
-    pct = np.where(pred < d.n_cats, frac * 100, 0.0)
-    if min_frac:
-        pred = low_confidence(d, pred, frac * 100 < min_frac - PCT_TOLERANCE)
-    return pred, pct
+    frac = win_n / np.maximum(d.n_occ, 1)
+    pct_ = np.where(pred < d.n_cats, frac * 100, 0.0)
+    return apply_cutoff(d, pred, frac * 100, min_frac), pct_
 
 
 def same_cog_id_occurrences(d):
@@ -486,7 +580,7 @@ def same_cog_id_occurrences(d):
     order = np.argsort(occ, kind="stable")
     occ, cog = occ[order], cog[order]
     starts = run_starts(occ)
-    two = starts[np.diff(np.r_[starts, len(occ)]) == 2]  # a rank-1 gene on both sides
+    two = starts[run_lengths(starts, len(occ)) == 2]  # a rank-1 gene on both sides
     ok = np.zeros(len(d.occ_smorf), dtype=bool)
     ok[occ[two][(cog[two] == cog[two + 1]) & (cog[two] != "")]] = True
     return ok
@@ -516,7 +610,6 @@ def sandwiched(d, exclude=(), min_genomes=1, min_frac=None, same_strand=False, m
     both = pair[k >= 2]  # on both rank-1 genes
     key = d.occ_smorf[both // d.n_cats].astype(np.int64) * d.n_cats + both % d.n_cats
     count = per_smorf(d, key)
-    n_occ = np.bincount(d.occ_smorf, minlength=d.n)
     eligible = count >= max(min_genomes, 1)
     pred, col = top_of(d, count, eligible)
     if tiebreak == "closest":
@@ -527,50 +620,13 @@ def sandwiched(d, exclude=(), min_genomes=1, min_frac=None, same_strand=False, m
         top = np.where(eligible, count, -1).max(axis=1)
         m = np.where(eligible & (count == top[:, None]) & tied[:, None], mean, np.inf)
         best = m.min(axis=1)
-        close = np.isfinite(m) & (np.abs(m - np.where(np.isfinite(best), best, 0.0)[:, None]) < TIE_TOLERANCE)
+        close = np.isfinite(m) & (np.abs(m - np.where(np.isfinite(best), best, 0.0)[:, None]) < EPS)
         fix = tied & (close.sum(axis=1) == 1) & np.isfinite(best)
         col = np.where(fix, m.argmin(axis=1), col)
         pred = np.where(fix, col, pred)
-    frac = count[np.arange(d.n), col] / np.maximum(n_occ, 1)
-    if min_frac:
-        pred = low_confidence(d, pred, frac < min_frac - PCT_TOLERANCE)
+    frac = count[np.arange(d.n), col] / np.maximum(d.n_occ, 1)
+    pred = apply_cutoff(d, pred, frac, min_frac)
     return pred, np.where(pred < d.n_cats, frac * 100, 0.0)
-
-
-def enriched(d, n=3, exclude=(), min_genomes=2):
-    """Category most enriched within rank n compared with all occurrences"""
-    count, n_occ = presence(d, n, exclude)
-    frac = count / np.maximum(n_occ, 1)[:, None]
-    background = count.sum(axis=0) / max(n_occ.sum(), 1)
-    enrichment = np.divide(frac, background, out=np.zeros_like(frac), where=background > 0)
-    pred, col = top_of(d, enrichment, count >= min_genomes)
-    return pred, np.where(pred < d.n_cats, frac[np.arange(d.n), col] * 100, 0.0)
-
-
-def conserved_vote(d, curve="very_steep", n=3, exclude=()):
-    """Weighted vote times the share of occurrences that have the category"""
-    x = tally(d, WEIGHTS[curve], n, exclude, "split", None)
-    count, n_occ = presence(d, n, exclude)
-    scaled = (per_smorf(d, x["key"], x["v"]) * (count / np.maximum(n_occ, 1)[:, None])).ravel()
-    keys = np.flatnonzero(count.ravel() > 0)
-    return pick(d, keys, scaled[keys], d.n)
-
-
-def agree(d, first, second, exclude=()):
-    """Predict only where two (method, settings) agree"""
-    p1, s1 = first[0](d, **first[1])
-    p2, _ = second[0](d, **second[1])
-    ok = (p1 < d.n_cats) & (p1 == p2)
-    return np.where(ok, p1, d.code("NO_EVIDENCE")), np.where(ok, s1, 0.0)
-
-
-def switch(d, first, second, below, exclude=()):
-    """first (method, settings)'s prediction, but second's where first is
-    unsure (confidence < below %) or makes no call; exclude is set in both"""
-    p1, s1 = first[0](d, **first[1])
-    p2, s2 = second[0](d, **second[1])
-    use2 = (p1 >= d.n_cats) | (s1 < below - PCT_TOLERANCE)
-    return np.where(use2, p2, p1), np.where(use2, s2, s1)
 
 
 def in_operon(d, max_gap):
@@ -581,24 +637,18 @@ def in_operon(d, max_gap):
     run = np.r_[True, (info["occ"][1:] != info["occ"][:-1]) | (info["side"][1:] != info["side"][:-1])]
     failed = np.cumsum(fail)
     starts = np.flatnonzero(run)
-    return failed - np.repeat(failed[starts] - fail[starts], np.diff(np.r_[starts, len(fail)])) == 0
-
-
-def rank_weight(d, curve):
-    return np.array([0.0] + [WEIGHTS[curve][r] for r in range(1, MAX_RANK + 1)])[d.nb["rank"]]
+    return failed - np.repeat(failed[starts] - fail[starts], run_lengths(starts, len(fail))) == 0
 
 
 def vote_where(d, gene_ok, weight=None, curve="linear", n=5, exclude=(), cutoff=None):
-    """Weighted vote (split) of the genes with gene_ok and rank <= n"""
+    """Weighted vote (split) of the genes with gene_ok(info) and rank <= n"""
     if d.info is None:
         return always(d)
     weight = rank_weight(d, curve) if weight is None else weight
-    keep, k, _ = d.left(tuple(exclude))
+    keep, k, _ = d.left(exclude)
     use = keep & (d.nb["rank"] <= n) & gene_ok(d.info)[d.nb["ent"]]
-    pred, pct = resolve(d, d.nb["key"][use], weight[use] / k[use], d.n)
-    if cutoff:
-        pred = low_confidence(d, pred, pct < cutoff - PCT_TOLERANCE)
-    return pred, pct
+    pred, pct_ = resolve(d, d.nb["key"][use], weight[use] / k[use], d.n)
+    return apply_cutoff(d, pred, pct_, cutoff), pct_
 
 
 def operon_vote(d, max_gap=100, curve="linear", n=5, exclude=(), cutoff=None):
@@ -628,11 +678,11 @@ def distance_vote(d, half=500, n=5, exclude=(), max_gap=None):
     return vote_where(d, ok, weight, n=n, exclude=exclude)
 
 
-# ----------------------------------------------- similar neighbourhoods ----
+# ==== 5. Similar neighbourhoods: smORFs whose neighbourhoods look alike vote =
 
 def context_vectors(d, max_rank=3, dims=512):
     """smORF x COG ID: share of occurrences with the COG ID within max_rank,
-    for the dims most common COG IDs"""
+    for the dims most common COG IDs. Cached."""
     key = ("ctx", max_rank, dims)
     if key not in d.cache:
         if d.info is None:
@@ -653,14 +703,14 @@ def context_vectors(d, max_rank=3, dims=512):
               f"(occurrence, COG ID) pairs", flush=True)
         x = np.bincount(sm[keep] * len(top) + col[c[keep]],
                         minlength=d.n * len(top)).reshape(d.n, len(top)).astype(np.float32)
-        x /= np.maximum(np.bincount(d.occ_smorf, minlength=d.n), 1)[:, None]
+        x /= np.maximum(d.n_occ, 1)[:, None]
         d.cache[key] = x
     return d.cache[key]
 
 
 def letter_vectors(d, curve="linear", n=5):
     """smORF x (side, COG letter): letters of the n closest genes per side,
-    weighted by curve, multi-letter genes split, averaged over occurrences"""
+    weighted by curve, multi-letter genes split, averaged over occurrences. Cached."""
     key = ("letters", curve, n)
     if key not in d.cache:
         nb = d.nb
@@ -671,7 +721,7 @@ def letter_vectors(d, curve="linear", n=5):
         x = np.bincount(nb["smorf"][use].astype(np.int64) * width + side * d.n_cats + nb["code"][use],
                         weights=rank_weight(d, curve)[use] / nb["ncat"][use],
                         minlength=d.n * width).reshape(d.n, width)
-        x /= np.maximum(np.bincount(d.occ_smorf, minlength=d.n), 1)[:, None]
+        x /= np.maximum(d.n_occ, 1)[:, None]
         d.cache[key] = x.astype(np.float32)
     return d.cache[key]
 
@@ -705,9 +755,107 @@ def exact_nearest(x, who, m, block=1024):
     return nn, sim
 
 
+def nearest(d, engine, k, max_rank, dims, vectors="cog_ids", **opts):
+    """For each smORF with a vector (who): its k + 1 most similar smORFs (nn,
+    -1 if none) and cosine similarity (sim). engine: "annoy", "voyager"
+    (approximate), "exact" or "faiss". vectors: "cog_ids" or "letters". Cached."""
+    x = context_vectors(d, max_rank, dims) if vectors == "cog_ids" else letter_vectors(d)
+    if x is None:
+        return None
+    key = (engine, k, max_rank, dims, vectors) + tuple(sorted(opts.items()))
+    if key in d.cache:
+        return d.cache[key]
+    who = np.flatnonzero(x.any(axis=1))
+    m = k + 1
+    nn = np.full((len(who), m), -1, dtype=np.int64)
+    sim = np.zeros((len(who), m))
+
+    if engine == "annoy":
+        if not have("annoy", "the Annoy rules"):
+            return None
+        from annoy import AnnoyIndex
+        ikey = ("annoy index", max_rank, dims, vectors, opts["n_trees"])
+        if ikey not in d.cache:
+            index = AnnoyIndex(x.shape[1], "angular")
+            index.set_seed(0)
+            for i in who:
+                index.add_item(int(i), x[i])
+            index.build(opts["n_trees"], n_jobs=1)
+            d.cache[ikey] = index
+        index = d.cache[ikey]
+
+        def search(rows):
+            for row in rows:
+                got, dj = index.get_nns_by_item(int(who[row]), m, include_distances=True)
+                nn[row, :len(got)] = got
+                sim[row, :len(got)] = 1.0 - np.square(dj) / 2  # angular distance -> cosine
+
+        with ThreadPoolExecutor(cpus()) as pool:  # same results as one thread
+            list(pool.map(search, np.array_split(np.arange(len(who)), 16 * cpus())))
+
+    elif engine == "voyager":
+        if not have("voyager", "the Voyager rules"):
+            return None
+        from voyager import Index, Space
+        ikey = ("voyager index", max_rank, dims, vectors, opts["M"], opts["ef_construction"])
+        if ikey not in d.cache and len(who):
+            index = Index(Space.Cosine, num_dimensions=x.shape[1], M=opts["M"],
+                          ef_construction=opts["ef_construction"], random_seed=1, max_elements=len(who))
+            index.add_items(x[who], ids=who.tolist(), num_threads=1)  # one thread: same index every run
+            d.cache[ikey] = index
+        if len(who):
+            m = min(m, len(who))
+            got, dj = d.cache[ikey].query(x[who], k=m, query_ef=max(opts["query_ef"], m))
+            nn[:, :m] = got.astype(np.int64)
+            sim[:, :m] = 1.0 - dj.astype(np.float64)  # cosine distance -> cosine
+
+    elif engine in ("exact", "faiss"):
+        # searched once for the largest k used (25), then cut
+        ikey = (f"{engine} search", max_rank, dims, vectors)
+        if ikey not in d.cache or d.cache[ikey][0].shape[1] < m:
+            if engine == "faiss" and not have("faiss", "the FAISS rules"):
+                return None
+            if not len(who):
+                d.cache[ikey] = (nn, sim)
+            elif engine == "exact":
+                d.cache[ikey] = exact_nearest(x, who, max(m, 26))
+            else:  # inner product of normalised vectors = cosine
+                import faiss
+                faiss.omp_set_num_threads(cpus())
+                xs = np.ascontiguousarray(x[who], dtype=np.float32)
+                faiss.normalize_L2(xs)
+                index = faiss.IndexFlatIP(xs.shape[1])
+                index.add(xs)
+                s, got = index.search(xs, min(max(m, 26), len(who)))
+                d.cache[ikey] = (np.where(got >= 0, who[np.maximum(got, 0)], -1), s.astype(np.float64))
+        got, s = d.cache[ikey]
+        w = min(m, got.shape[1])
+        nn[:, :w], sim[:, :w] = got[:, :w], s[:, :w]
+    else:
+        raise ValueError(f"unknown search engine: {engine}")
+    d.cache[key] = (who, nn, np.where(nn >= 0, sim, 0.0))
+    return d.cache[key]
+
+
+def best_search(d, k):
+    """COG-ID neighbourhoods (as rules AL), searched with FAISS, or exactly
+    if FAISS is not installed"""
+    return nearest(d, "faiss", k, 3, 512) or nearest(d, "exact", k, 3, 512)
+
+
+def as_pairs(found, k=None):
+    """Search result -> pairs (i, j, sim), without empty slots and the smORF
+    itself; k: only each smORF's first k others"""
+    who, nn, sim = found
+    other = (nn >= 0) & (nn != who[:, None])
+    if k is not None:
+        other &= np.cumsum(other, axis=1) <= k
+    return np.repeat(who, other.sum(axis=1)).astype(np.int64), nn[other], sim[other]
+
+
 def target_genes(d):
     """(smorf, gene, n_genes) of target genes (sample|Original_ID), sorted;
-    None without a neighbours table"""
+    None without a neighbours table. Cached."""
     if "targets" not in d.cache:
         d.cache["targets"] = None
         conn = sqlite3.connect(d.db_path)
@@ -724,8 +872,9 @@ def target_genes(d):
                          gene=pl.col("parts").list.get(1) + "|" + pl.col("original_id"))
                  .join(d.smorfs.select("smorf_id", smorf=pl.col("smorf").cast(pl.Int64)), on="smorf_id"))
             gene = t["gene"].cast(pl.Categorical).to_physical().to_numpy().astype(np.int64)
-            pair = np.unique(t["smorf"].to_numpy() * (gene.max() + 1) + gene)
-            d.cache["targets"] = (pair // (gene.max() + 1), pair % (gene.max() + 1), gene.max() + 1)
+            n_genes = gene.max() + 1
+            pair = np.unique(t["smorf"].to_numpy() * n_genes + gene)
+            d.cache["targets"] = (pair // n_genes, pair % n_genes, n_genes)
     return d.cache["targets"]
 
 
@@ -747,100 +896,10 @@ def share_gene(i, j, targets, block=1_000_000):
     return out
 
 
-def cpus():
-    """CPUs for this job (PBS NCPUS if set)"""
-    if os.environ.get("NCPUS", "").isdigit():
-        return max(int(os.environ["NCPUS"]), 1)
-    try:
-        return max(len(os.sched_getaffinity(0)), 1)
-    except AttributeError:
-        return os.cpu_count() or 1
-
-
-def nearest(d, engine, k, max_rank, dims, vectors="cog_ids", **opts):
-    """For each smORF with a vector (who): its k + 1 most similar smORFs (nn,
-    -1 if none) and cosine similarity (sim). engine: "annoy", "voyager"
-    (approximate), "exact" or "faiss". vectors: "cog_ids" or "letters". Cached."""
-    x = context_vectors(d, max_rank, dims) if vectors == "cog_ids" else letter_vectors(d)
-    if x is None:
-        return None
-    key = (engine, k, max_rank, dims, vectors) + tuple(sorted(opts.items()))
-    if key in d.cache:
-        return d.cache[key]
-    who = np.flatnonzero(x.any(axis=1))
-    m = k + 1
-    nn = np.full((len(who), m), -1, dtype=np.int64)
-    sim = np.zeros((len(who), m))
-    if engine == "annoy":
-        try:
-            from annoy import AnnoyIndex
-        except ImportError:
-            print("  (python-annoy not installed: the Annoy rules predict nothing)", flush=True)
-            return None
-        ikey = ("annoy index", max_rank, dims, vectors, opts["n_trees"])
-        if ikey not in d.cache:
-            index = AnnoyIndex(x.shape[1], "angular")
-            index.set_seed(0)
-            for i in who:
-                index.add_item(int(i), x[i])
-            index.build(opts["n_trees"], n_jobs=1)
-            d.cache[ikey] = index
-        index = d.cache[ikey]
-
-        def search(rows):
-            for row in rows:
-                got, dj = index.get_nns_by_item(int(who[row]), m, include_distances=True)
-                nn[row, :len(got)] = got
-                sim[row, :len(got)] = 1.0 - np.square(dj) / 2  # angular distance -> cosine
-
-        with ThreadPoolExecutor(cpus()) as pool:  # same results as one thread
-            list(pool.map(search, np.array_split(np.arange(len(who)), 16 * cpus())))
-    elif engine == "voyager":
-        try:
-            from voyager import Index, Space
-        except ImportError:
-            print("  (voyager not installed: the Voyager rules predict nothing)", flush=True)
-            return None
-        ikey = ("voyager index", max_rank, dims, vectors, opts["M"], opts["ef_construction"])
-        if ikey not in d.cache and len(who):
-            index = Index(Space.Cosine, num_dimensions=x.shape[1], M=opts["M"],
-                          ef_construction=opts["ef_construction"], random_seed=1, max_elements=len(who))
-            index.add_items(x[who], ids=who.tolist(), num_threads=1)  # one thread: same index every run
-            d.cache[ikey] = index
-        if len(who):
-            m = min(m, len(who))
-            got, dj = d.cache[ikey].query(x[who], k=m, query_ef=max(opts["query_ef"], m))
-            nn[:, :m] = got.astype(np.int64)
-            sim[:, :m] = 1.0 - dj.astype(np.float64)  # cosine distance -> cosine
-    elif engine in ("exact", "faiss"):
-        # searched once for the largest k used (25), then cut
-        ikey = (f"{engine} search", max_rank, dims, vectors)
-        if ikey not in d.cache or d.cache[ikey][0].shape[1] < m:
-            if engine == "exact":
-                d.cache[ikey] = exact_nearest(x, who, max(m, 26)) if len(who) else (nn, sim)
-            else:
-                try:
-                    import faiss
-                except ImportError:
-                    print("  (faiss not installed: the FAISS rules predict nothing)", flush=True)
-                    return None
-                if len(who):  # inner product of normalised vectors = cosine
-                    faiss.omp_set_num_threads(cpus())
-                    xs = np.ascontiguousarray(x[who], dtype=np.float32)
-                    faiss.normalize_L2(xs)
-                    index = faiss.IndexFlatIP(xs.shape[1])
-                    index.add(xs)
-                    s, got = index.search(xs, min(max(m, 26), len(who)))
-                    d.cache[ikey] = (np.where(got >= 0, who[np.maximum(got, 0)], -1), s.astype(np.float64))
-                else:
-                    d.cache[ikey] = (nn, sim)
-        got, s = d.cache[ikey]
-        w = min(m, got.shape[1])
-        nn[:, :w], sim[:, :w] = got[:, :w], s[:, :w]
-    else:
-        raise ValueError(f"unknown search engine: {engine}")
-    d.cache[key] = (who, nn, np.where(nn >= 0, sim, 0.0))
-    return d.cache[key]
+def different_genes(d, i, j):
+    """Per pair: True unless the two smORFs share a target gene"""
+    targets = target_genes(d)
+    return np.ones(len(i), dtype=bool) if targets is None else ~share_gene(i, j, targets)
 
 
 def known_codes(d, exclude=()):
@@ -852,6 +911,16 @@ def known_codes(d, exclude=()):
     return t["smorf"].to_numpy(), t["code"].to_numpy()
 
 
+def known_matrix(d, exclude=()):
+    """smORF x category: known and not excluded? Cached."""
+    key = ("known", tuple(exclude))
+    if key not in d.cache:
+        k = np.zeros((d.n, d.n_cats), dtype=bool)
+        k[known_codes(d, exclude)] = True
+        d.cache[key] = k
+    return d.cache[key]
+
+
 def similar_vote(d, engine="annoy", k=10, max_rank=3, dims=512, exclude=(), vectors="cog_ids", split=None, **opts):
     """The k smORFs with the most similar neighbourhoods vote for their known
     categories, weighted by similarity. Not the smORF itself, not smORFs on
@@ -861,36 +930,177 @@ def similar_vote(d, engine="annoy", k=10, max_rank=3, dims=512, exclude=(), vect
     found = nearest(d, engine, k, max_rank, dims, vectors, **{**defaults.get(engine, {}), **opts})
     if found is None:
         return always(d)
-    who, nn, sim = found
-    other = (nn >= 0) & (nn != who[:, None])
-    use = other & (np.cumsum(other, axis=1) <= k)  # first k others
-    i = np.repeat(who, use.sum(axis=1)).astype(np.int64)
-    j, s = nn[use], sim[use]
-
+    i, j, s = as_pairs(found, k)
     known_smorf, known_code = known_codes(d, exclude)
     n_known = np.bincount(known_smorf, minlength=d.n)
     first_known = np.r_[0, np.cumsum(n_known)][:-1]
-    ok = (n_known[j] > 0) & (s > SIM_TOLERANCE)
-    if (targets := target_genes(d)) is not None:
-        ok &= ~share_gene(i, j, targets)
+    ok = (n_known[j] > 0) & (s > SIM_TOLERANCE) & different_genes(d, i, j)
     if split:
         fold = folds(d, split)
         ok &= (fold[i] < 0) | (fold[i] != fold[j])
     i, j, s = i[ok], j[ok], s[ok]
     if not len(i):
         return always(d)
-    n = n_known[j]  # one vote per category of the neighbour
+    n = n_known[j]  # one vote per known category of the neighbour, shared
     pos = np.repeat(first_known[j], n) + (np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n))
     return resolve(d, np.repeat(i, n) * d.n_cats + known_code[pos], np.repeat(s / n, n), d.n)
 
 
-# ------------------------------------------------------ machine learning ----
+# ==== 6. Train/test splits of the annotated smORFs ===========================
+# "random": two random halves (as cascade.py); "grouped": two halves, related
+# smORFs in the same half; "grouped5": N_FOLDS folds of related groups.
+
+FOREST_SEED = 0  # seed of every split and model; also of the TRAIN/TEST halves in cascade.py
+GROUP_SIM = 0.9  # annotated smORFs at least this similar are related
+N_FOLDS = 5      # split "grouped5"
+
+
+def annotated_ids(d):
+    return np.flatnonzero(d.smorfs["annotated"].to_numpy())
+
+
+def halves(d):
+    """TRAIN and TEST halves of the annotated smORFs, exactly as cascade.py"""
+    annotated = seeded_shuffle(int(i) for i in annotated_ids(d))
+    half = len(annotated) // 2
+    return np.array(sorted(annotated[:half]), dtype=np.int64), np.array(sorted(annotated[half:]), dtype=np.int64)
+
+
+def related_pairs(d, min_sim=GROUP_SIM):
+    """(i, j) of related annotated smORFs: on the same target gene, or among
+    each other's 25 most similar neighbourhoods with cosine >= min_sim. Cached."""
+    key = ("related pairs", min_sim)
+    if key in d.cache:
+        return d.cache[key]
+    annotated = d.smorfs["annotated"].to_numpy()
+    i, j = [np.zeros(0, dtype=np.int64)], [np.zeros(0, dtype=np.int64)]
+    if (found := best_search(d, 25)) is not None:
+        a, b, s = as_pairs(found)
+        ok = (s >= min_sim - SIM_TOLERANCE) & annotated[a] & annotated[b]
+        i.append(a[ok])
+        j.append(b[ok])
+    if (targets := target_genes(d)) is not None:  # link each smORF to the next on the same gene
+        smorf, gene, _ = targets
+        order = np.argsort(gene, kind="stable")
+        smorf, gene = smorf[order], gene[order]
+        same = (gene[1:] == gene[:-1]) & (smorf[1:] != smorf[:-1]) & annotated[smorf[1:]] & annotated[smorf[:-1]]
+        i.append(smorf[:-1][same])
+        j.append(smorf[1:][same])
+    d.cache[key] = np.concatenate(i), np.concatenate(j)
+    return d.cache[key]
+
+
+def related_groups(d, min_sim=GROUP_SIM):
+    """Group per smORF, CD-HIT style: annotated smORFs in random order; each
+    one not yet grouped starts a group with its ungrouped related smORFs (no
+    chains). Unannotated smORFs get a group each. Cached."""
+    key = ("related groups", min_sim)
+    if key in d.cache:
+        return d.cache[key]
+    i, j = related_pairs(d, min_sim)
+    a, b = np.r_[i, j], np.r_[j, i]
+    order = np.argsort(a, kind="stable")
+    a, b = a[order], b[order]
+    start = np.searchsorted(a, np.arange(d.n + 1))
+    group = np.full(d.n, -1, dtype=np.int64)
+    g = 0
+    for x in seeded_shuffle(int(x) for x in annotated_ids(d)):
+        if group[x] < 0:
+            group[x] = g
+            mates = b[start[x]:start[x + 1]]
+            group[mates[group[mates] < 0]] = g
+            g += 1
+    rest = group < 0
+    group[rest] = g + np.arange(rest.sum())
+    d.cache[key] = group
+    return group
+
+
+def group_starts(groups):
+    """Whole groups laid end to end in random order: per member, where its
+    group starts; and the group sizes"""
+    _, inv, size = np.unique(groups, return_inverse=True, return_counts=True)
+    order = np.array(seeded_shuffle(range(len(size))), dtype=np.int64)
+    start = np.empty(len(size), dtype=np.int64)
+    start[order] = np.cumsum(size[order]) - size[order]
+    return start[inv], size
+
+
+def grouped_halves(d, min_sim=GROUP_SIM):
+    """As halves(), but related smORFs always go in the same half: whole
+    groups fill the first half up to half the annotated smORFs. Cached."""
+    key = ("grouped halves", min_sim)
+    if key not in d.cache:
+        annotated = annotated_ids(d)
+        start, size = group_starts(related_groups(d, min_sim)[annotated])
+        in_first = start < len(annotated) // 2
+        d.cache[key] = annotated[in_first], annotated[~in_first]
+
+        i, j = related_pairs(d, min_sim)
+        def across(part):  # related pairs split across the halves
+            half = np.zeros(d.n, dtype=np.int8)
+            half[part] = 1
+            return int((half[i] != half[j]).sum())
+        n_across = across(annotated[in_first])
+        print(f"    (grouped halves: {len(annotated):,} annotated smORFs in {len(size):,} groups, largest "
+              f"{size.max() if len(size) else 0:,}, {(size > 1).sum():,} groups with more than one; halves of "
+              f"{in_first.sum():,} and {(~in_first).sum():,}; related pairs {len(i):,}, split across the "
+              f"halves {n_across:,} ({pct(n_across, len(i)) or 0}%), "
+              f"with random halves {pct(across(halves(d)[0]), len(i)) or 0}%)", flush=True)
+    return d.cache[key]
+
+
+def sequence_clusters(d):
+    """Sequence cluster per smORF from d.clusters (MMseqs2 TSV: representative,
+    member); smORFs not listed get a cluster of their own. Cached."""
+    if "seq clusters" not in d.cache:
+        tsv = pl.read_csv(d.clusters, separator="\t", has_header=False, new_columns=["rep", "member"])
+        idx = d.smorfs.select("smorf_id", "smorf").join(tsv, left_on="smorf_id", right_on="member", how="left",
+                                                        maintain_order="left")
+        rep = idx["rep"].fill_null(idx["smorf_id"])
+        d.cache["seq clusters"] = rep.cast(pl.Categorical).to_physical().to_numpy().astype(np.int64)
+        print(f"    (sequence clusters from {d.clusters}: {idx['rep'].is_not_null().sum():,} of {d.n:,} smORFs "
+              f"listed, {rep.n_unique():,} clusters)", flush=True)
+    return d.cache["seq clusters"]
+
+
+def folds(d, split):
+    """Fold per smORF (-1: not annotated). Cached."""
+    key = ("folds", split)
+    if key not in d.cache:
+        fold = np.full(d.n, -1, dtype=np.int64)
+        if split in ("random", "grouped"):
+            a, b = grouped_halves(d) if split == "grouped" else halves(d)
+            fold[a], fold[b] = 0, 1
+        elif split == "grouped5":
+            annotated = annotated_ids(d)
+            # --clusters: folds of whole sequence clusters instead (merging them with
+            # the related groups chains 72% of annotated Urban Soil smORFs into one group)
+            groups = sequence_clusters(d) if d.clusters else related_groups(d)
+            start, _ = group_starts(groups[annotated])
+            fold[annotated] = np.minimum(start * N_FOLDS // max(len(annotated), 1), N_FOLDS - 1)
+            i, j = related_pairs(d)
+            print(f"    (grouped {N_FOLDS}-fold: folds of {np.bincount(fold[annotated], minlength=N_FOLDS).tolist()}; "
+                  f"related pairs split across folds {pct((fold[i] != fold[j]).sum(), len(i)) or 0}%)", flush=True)
+        else:
+            raise ValueError(f"unknown split: {split}")
+        d.cache[key] = fold
+    return d.cache[key]
+
+
+def fold_runs(fold):
+    """(train, test) per model trained: each fold by the other folds, then the
+    unannotated smORFs by all annotated ones"""
+    parts = [np.flatnonzero(fold == f) for f in range(int(fold.max()) + 1)]
+    runs = [(np.concatenate(parts[:f] + parts[f + 1:]), parts[f]) for f in range(len(parts))]
+    runs.append((np.concatenate(parts) if parts else np.zeros(0, dtype=np.int64), np.flatnonzero(fold < 0)))
+    return runs
+
+
+# ==== 7. Machine learning (scikit-learn) on neighbourhood features ===========
 
 FOREST_POSITIONS = 5  # genes per side used as features
-FOREST_SEED = 0       # also the seed of the TRAIN/TEST halves in cascade.py
 FOREST_DROP = {"strand": ("_same_strand",), "distance": ("_log_distance", "_overlaps")}
-GROUP_SIM = 0.9       # annotated smORFs at least this similar go in the same half
-N_FOLDS = 5           # split "grouped5"
 STACK_K = 25          # neighbours behind the vote features of the stacked models
 ML_MODELS = {  # name used in the rules: text in the rule
     "boosting":     "gradient boosting (HistGradientBoosting)",
@@ -923,7 +1133,7 @@ def ml_features(d):
             for value in (d.info["same"][gene].astype(float), np.log1p(np.maximum(d.info["dist"][gene], 0)),
                           (d.info["gap"][gene] < 0).astype(float)):
                 feats.append(np.bincount(key[first], weights=value, minlength=d.n * n_slot).reshape(d.n, n_slot))
-        n_occ = np.maximum(np.bincount(d.occ_smorf, minlength=d.n), 1)
+        n_occ = np.maximum(d.n_occ, 1)
         x = np.hstack(feats) / n_occ[:, None]
         d.cache["features"] = np.hstack([x, np.log(n_occ)[:, None]]).astype(np.float32)
     return d.cache["features"]
@@ -938,168 +1148,19 @@ def feature_names(d):
     return names + ["log_occurrences"]
 
 
-def known_matrix(d, exclude=()):
-    """smORF x category: known and not excluded? Cached."""
-    key = ("known", tuple(exclude))
-    if key not in d.cache:
-        k = np.zeros((d.n, d.n_cats), dtype=bool)
-        k[known_codes(d, exclude)] = True
-        d.cache[key] = k
-    return d.cache[key]
-
-
-def halves(d):
-    """TRAIN and TEST halves of the annotated smORFs, exactly as cascade.py"""
-    annotated = [int(i) for i in np.flatnonzero(d.smorfs["annotated"].to_numpy())]
-    random.Random(FOREST_SEED).shuffle(annotated)
-    half = len(annotated) // 2
-    return np.array(sorted(annotated[:half]), dtype=np.int64), np.array(sorted(annotated[half:]), dtype=np.int64)
-
-
-def related_pairs(d, min_sim=GROUP_SIM):
-    """(i, j) of related annotated smORFs: on the same target gene, or among
-    each other's 25 most similar neighbourhoods (rules AL) with cosine >= min_sim"""
-    key = ("related pairs", min_sim)
-    if key in d.cache:
-        return d.cache[key]
-    annotated = d.smorfs["annotated"].to_numpy()
-    i, j = [np.zeros(0, dtype=np.int64)], [np.zeros(0, dtype=np.int64)]
-    if (found := nearest(d, "faiss", 25, 3, 512) or nearest(d, "exact", 25, 3, 512)) is not None:
-        who, nn, sim = found
-        a, b, s = np.repeat(who, nn.shape[1]), nn.ravel(), sim.ravel()
-        ok = (b >= 0) & (a != b) & (s >= min_sim - SIM_TOLERANCE)
-        a, b = a[ok], b[ok]
-        ok = annotated[a] & annotated[b]
-        i.append(a[ok])
-        j.append(b[ok])
-    if (targets := target_genes(d)) is not None:  # link each smORF to the next on the same gene
-        smorf, gene, _ = targets
-        order = np.argsort(gene, kind="stable")
-        smorf, gene = smorf[order], gene[order]
-        same = (gene[1:] == gene[:-1]) & (smorf[1:] != smorf[:-1]) & annotated[smorf[1:]] & annotated[smorf[:-1]]
-        i.append(smorf[:-1][same])
-        j.append(smorf[1:][same])
-    d.cache[key] = np.concatenate(i), np.concatenate(j)
-    return d.cache[key]
-
-
-def related_groups(d, min_sim=GROUP_SIM):
-    """Group per smORF, CD-HIT style: annotated smORFs in random order; each
-    one not yet grouped starts a group with its ungrouped related smORFs (no chains)"""
-    key = ("related groups", min_sim)
-    if key in d.cache:
-        return d.cache[key]
-    i, j = related_pairs(d, min_sim)
-    a, b = np.r_[i, j], np.r_[j, i]
-    order = np.argsort(a, kind="stable")
-    a, b = a[order], b[order]
-    start = np.searchsorted(a, np.arange(d.n + 1))
-    annotated = [int(x) for x in np.flatnonzero(d.smorfs["annotated"].to_numpy())]
-    random.Random(FOREST_SEED).shuffle(annotated)
-    group = np.full(d.n, -1, dtype=np.int64)
-    g = 0
-    for x in annotated:
-        if group[x] < 0:
-            group[x] = g
-            mates = b[start[x]:start[x + 1]]
-            group[mates[group[mates] < 0]] = g
-            g += 1
-    rest = group < 0
-    group[rest] = g + np.arange(rest.sum())
-    d.cache[key] = group
-    return group
-
-
-def grouped_halves(d, min_sim=GROUP_SIM):
-    """As halves(), but related smORFs always go in the same half: whole
-    groups, in random order, fill the first half up to half the annotated smORFs"""
-    key = ("grouped halves", min_sim)
-    if key not in d.cache:
-        annotated = np.flatnonzero(d.smorfs["annotated"].to_numpy())
-        g = related_groups(d, min_sim)[annotated]
-        ids, size = np.unique(g, return_counts=True)
-        order = list(range(len(ids)))
-        random.Random(FOREST_SEED).shuffle(order)
-        start = np.cumsum(size[order]) - size[order]
-        first = np.zeros(len(ids), dtype=bool)
-        first[np.array(order, dtype=np.int64)[start < len(annotated) // 2]] = True
-        in_first = first[np.searchsorted(ids, g)]
-        d.cache[key] = annotated[in_first], annotated[~in_first]
-
-        i, j = related_pairs(d, min_sim)
-        def across(part):
-            half = np.zeros(d.n, dtype=np.int8)
-            half[part] = 1
-            return int((half[i] != half[j]).sum())
-        print(f"    (grouped halves: {len(annotated):,} annotated smORFs in {len(ids):,} groups, largest "
-              f"{size.max() if len(size) else 0:,}, {(size > 1).sum():,} groups with more than one; halves of "
-              f"{in_first.sum():,} and {(~in_first).sum():,}; related pairs {len(i):,}, split across the "
-              f"halves {across(annotated[in_first]):,} ({pct(across(annotated[in_first]), len(i)) or 0}%), "
-              f"with random halves {pct(across(halves(d)[0]), len(i)) or 0}%)", flush=True)
-    return d.cache[key]
-
-
-def sequence_clusters(d):
-    """Sequence cluster per smORF from d.clusters (MMseqs2 TSV: representative,
-    member); smORFs not listed get a cluster of their own. Cached."""
-    if "seq clusters" not in d.cache:
-        tsv = pl.read_csv(d.clusters, separator="\t", has_header=False, new_columns=["rep", "member"])
-        idx = d.smorfs.select("smorf_id", "smorf").join(tsv, left_on="smorf_id", right_on="member", how="left",
-                                                        maintain_order="left")
-        rep = idx["rep"].fill_null(idx["smorf_id"])
-        d.cache["seq clusters"] = rep.cast(pl.Categorical).to_physical().to_numpy().astype(np.int64)
-        print(f"    (sequence clusters from {d.clusters}: {idx['rep'].is_not_null().sum():,} of {d.n:,} smORFs "
-              f"listed, {rep.n_unique():,} clusters)", flush=True)
-    return d.cache["seq clusters"]
-
-
-def folds(d, split):
-    """Fold per smORF (-1: not annotated). "random" / "grouped": the two
-    halves above; "grouped5": N_FOLDS folds of whole related groups. Cached."""
-    key = ("folds", split)
-    if key not in d.cache:
-        fold = np.full(d.n, -1, dtype=np.int64)
-        if split in ("random", "grouped"):
-            a, b = grouped_halves(d) if split == "grouped" else halves(d)
-            fold[a], fold[b] = 0, 1
-        elif split == "grouped5":
-            annotated = np.flatnonzero(d.smorfs["annotated"].to_numpy())
-            # --clusters: folds of whole sequence clusters instead (merging them with
-            # the related groups chains 72% of annotated Urban Soil smORFs into one group)
-            groups = sequence_clusters(d) if d.clusters else related_groups(d)
-            ids, inv, size = np.unique(groups[annotated], return_inverse=True, return_counts=True)
-            order = list(range(len(ids)))
-            random.Random(FOREST_SEED).shuffle(order)
-            order = np.array(order, dtype=np.int64)
-            start = np.cumsum(size[order]) - size[order]
-            f = np.empty(len(ids), dtype=np.int64)
-            f[order] = np.minimum(start * N_FOLDS // max(len(annotated), 1), N_FOLDS - 1)
-            fold[annotated] = f[inv]
-            i, j = related_pairs(d)
-            print(f"    (grouped {N_FOLDS}-fold: folds of {np.bincount(fold[annotated], minlength=N_FOLDS).tolist()}; "
-                  f"related pairs split across folds {pct((fold[i] != fold[j]).sum(), len(i)) or 0}%)", flush=True)
-        else:
-            raise ValueError(f"unknown split: {split}")
-        d.cache[key] = fold
-    return d.cache[key]
-
-
 def neighbour_pairs(d):
-    """(i, j, sim): each smORF's STACK_K most similar neighbourhoods (COG IDs,
-    as rules AL), not itself, not on the same target gene. Cached."""
+    """(i, j, sim): each smORF's STACK_K most similar neighbourhoods, not
+    itself, not on the same target gene. Cached."""
     if "nb pairs" not in d.cache:
-        found = nearest(d, "faiss", STACK_K, 3, 512) or nearest(d, "exact", STACK_K, 3, 512)
+        found = best_search(d, STACK_K)
         if found is None:
             d.cache["nb pairs"] = None
         else:
-            who, nn, sim = found
-            i, j, s = np.repeat(who, nn.shape[1]), nn.ravel(), sim.ravel()
-            ok = (j >= 0) & (j != i) & (s > SIM_TOLERANCE)
+            i, j, s = as_pairs(found)
+            ok = s > SIM_TOLERANCE
             i, j, s = i[ok], j[ok], s[ok]
-            if (targets := target_genes(d)) is not None:
-                ok = ~share_gene(i, j, targets)
-                i, j, s = i[ok], j[ok], s[ok]
-            d.cache["nb pairs"] = i, j, s
+            ok = different_genes(d, i, j)
+            d.cache["nb pairs"] = i[ok], j[ok], s[ok]
     return d.cache["nb pairs"]
 
 
@@ -1153,8 +1214,8 @@ def make_model(name):
 
 
 def fit_model(name, x, k, rows):
-    """One training row per known category, weight 1 / number of categories
-    (kNN takes no weights)"""
+    """Train on rows: one training row per known category, weight 1 / number
+    of categories (kNN takes no weights)"""
     rows = rows[k[rows].any(axis=1) & x[rows].any(axis=1)]
     r, c = np.nonzero(k[rows])
     w = 1.0 / k[rows].sum(axis=1)[r]
@@ -1180,9 +1241,8 @@ def predict_proba(model, x, n_cats, rows):
 
 def ml_probabilities(d, name, exclude=(), split="random", drop=(), stack=False, esm=None):
     """smORF x category probabilities: each annotated smORF by a model trained
-    on the other folds (split "random" / "grouped": halves, "grouped5": 5
-    folds), the rest by a model trained on all annotated smORFs. drop:
-    "strand" and/or "distance" features. stack: add the neighbour vote
+    on the other folds, the rest by a model trained on all annotated smORFs.
+    drop: "strand" and/or "distance" features. stack: add the neighbour vote
     (vote_features) of the training smORFs. esm: "only" = the smORF's ESM-2
     protein embedding instead of the neighbourhood features, "add" = both. Cached."""
     key = ("ml", name, tuple(exclude), split, tuple(drop), stack, esm)
@@ -1197,11 +1257,7 @@ def ml_probabilities(d, name, exclude=(), split="random", drop=(), stack=False, 
         elif esm == "add":
             x = np.hstack([x, esm_features(d)])
         k = known_matrix(d, exclude)
-        fold = folds(d, split)
-        n_folds = int(fold.max()) + 1
-        parts = [np.flatnonzero(fold == f) for f in range(n_folds)]
-        runs = [(np.concatenate(parts[:f] + parts[f + 1:]), parts[f]) for f in range(n_folds)]
-        runs.append((np.concatenate(parts) if parts else np.zeros(0, dtype=np.int64), np.flatnonzero(fold < 0)))
+        runs = fold_runs(folds(d, split))
         prob = np.zeros((d.n, d.n_cats))
         for train, test in runs:
             if len(train) and len(test):
@@ -1218,26 +1274,19 @@ def ml_probabilities(d, name, exclude=(), split="random", drop=(), stack=False, 
 
 
 def from_probabilities(d, prob, cutoff=None):
-    """Most probable category; winner's % = its probability"""
-    conf = prob.max(axis=1)
+    """Most probable category; confidence = its probability in %"""
+    conf = prob.max(axis=1) * 100
     pred = np.where(conf > 0, prob.argmax(axis=1), d.code("NO_EVIDENCE"))
-    if cutoff:
-        pred = low_confidence(d, pred, conf * 100 < cutoff - PCT_TOLERANCE)
-    return pred, conf * 100
+    return apply_cutoff(d, pred, conf, cutoff), conf
 
 
-def have_sklearn():
-    try:
-        import sklearn  # noqa: F401
-        return True
-    except ImportError:
-        print("  (scikit-learn not installed: the ML rules predict nothing)", flush=True)
-        return False
+def ml_ready(d, esm):
+    return have("sklearn", "the ML rules") and (not esm or have_esm(d))
 
 
 def ml_model(d, model="boosting", exclude=(), cutoff=None, split="random", drop=(), stack=False, esm=None):
-    """One model (forest or ML_MODELS); confidence = its probability"""
-    if not have_sklearn() or (esm and not have_esm(d)):
+    """One model (forest or ML_MODELS)"""
+    if not ml_ready(d, esm):
         return always(d)
     return from_probabilities(d, ml_probabilities(d, model, exclude, split, drop, stack, esm), cutoff)
 
@@ -1248,21 +1297,21 @@ def random_forest(d, exclude=(), cutoff=None, drop=(), split="random", stack=Fal
 
 def ml_ensemble(d, models=ENSEMBLE, exclude=(), cutoff=None, split="random", stack=False, esm=None):
     """Average of the models' probabilities"""
-    if not have_sklearn() or (esm and not have_esm(d)):
+    if not ml_ready(d, esm):
         return always(d)
     return from_probabilities(d, np.mean([ml_probabilities(d, m, exclude, split, stack=stack, esm=esm)
                                           for m in models], axis=0), cutoff)
 
 
-# -------------------------------------------------------- transformers ----
-# B. ESM-2: a protein language model (a transformer pre-trained on millions of
-#    proteins) turns each smORF's amino-acid sequence into a vector; the ML
-#    models above then learn categories from it (rules AU, AV).
-# A. Neighbourhood transformer: each occurrence as a "sentence" of 11 tokens
-#    (5 genes upstream, the smORF, 5 downstream; each gene = COG ID + COG
-#    letters + strand + distance), read by a small transformer trained here;
-#    optionally first pre-trained on all smORFs by guessing hidden COG IDs
-#    (masked language model, no categories used) (rules AW).
+# ==== 8. Transformers (pytorch) ==============================================
+# ESM-2: a protein language model (a transformer pre-trained on millions of
+#   proteins) turns each smORF's amino-acid sequence into a vector; the ML
+#   models above then learn categories from it (rules AU, AV, AX).
+# Neighbourhood transformer: each occurrence as a "sentence" of 11 tokens
+#   (5 genes upstream, the smORF, 5 downstream; each gene = COG ID + COG
+#   letters + strand + distance), read by a small transformer trained here;
+#   optionally first pre-trained on all smORFs by guessing hidden COG IDs
+#   (masked language model, no categories used) (rules AW).
 
 ESM_MODEL = os.environ.get("ESM_MODEL", "facebook/esm2_t33_650M_UR50D")
 ESM_DIMS = 128          # the embedding is reduced to this many PCA components
@@ -1278,24 +1327,7 @@ TF_PRETRAIN_EPOCHS, TF_EPOCHS, TF_BATCH, TF_LR = 3, 5, 1024, 3e-4
 
 
 def have_torch():
-    try:
-        import torch  # noqa: F401
-        return True
-    except ImportError:
-        print("  (pytorch not installed: the transformer rules predict nothing; use pixi run -e transformer)",
-              flush=True)
-        return False
-
-
-def torch_device():
-    import torch
-    torch.set_num_threads(cpus())
-    dev = "cuda" if torch.cuda.is_available() else "cpu"
-    if "device shown" not in torch_device.__dict__:
-        torch_device.__dict__["device shown"] = True
-        print(f"    (transformers run on {dev}{': ' + torch.cuda.get_device_name(0) if dev == 'cuda' else ''})",
-              flush=True)
-    return dev
+    return have("torch", "the transformer rules (use pixi run -e transformer)")
 
 
 def have_esm(d):
@@ -1303,6 +1335,22 @@ def have_esm(d):
         print("  (no --fasta: the ESM-2 rules predict nothing)", flush=True)
         return False
     return have_torch()
+
+
+_device_shown = False
+
+
+def torch_device():
+    """GPU if there is one (said once)"""
+    global _device_shown
+    import torch
+    torch.set_num_threads(cpus())
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    if not _device_shown:
+        _device_shown = True
+        print(f"    (transformers run on {dev}{': ' + torch.cuda.get_device_name(0) if dev == 'cuda' else ''})",
+              flush=True)
+    return dev
 
 
 def smorf_sequences(path, wanted):
@@ -1369,11 +1417,11 @@ def esm_features(d):
     if "esm features" not in d.cache:
         from sklearn.decomposition import PCA
         emb = esm_embeddings(d)
-        have = emb.any(axis=1)
+        have_seq = emb.any(axis=1)
         x = np.zeros((d.n, ESM_DIMS), dtype=np.float32)
-        if have.sum() > ESM_DIMS:
-            pca = PCA(n_components=ESM_DIMS, random_state=FOREST_SEED).fit(emb[have])
-            x[have] = pca.transform(emb[have])
+        if have_seq.sum() > ESM_DIMS:
+            pca = PCA(n_components=ESM_DIMS, random_state=FOREST_SEED).fit(emb[have_seq])
+            x[have_seq] = pca.transform(emb[have_seq])
             print(f"    (ESM-2 PCA: {ESM_DIMS} components keep "
                   f"{pca.explained_variance_ratio_.sum() * 100:.1f}% of the variance)", flush=True)
         d.cache["esm features"] = x
@@ -1392,26 +1440,23 @@ def occurrence_tokens(d):
     t = time.time()
     info = d.info
     occ, side = info["occ"], info["side"].astype(np.int64)
-    pos = np.arange(len(occ))
     grp = occ.astype(np.int64) * 2 + side
     starts = run_starts(grp)
-    rank = pos - np.repeat(starts, np.diff(np.r_[starts, len(grp)])) + 1  # genes are listed by rank per side
+    rank = np.arange(len(occ)) - np.repeat(starts, run_lengths(starts, len(grp))) + 1  # genes listed by rank
     use = rank <= FOREST_POSITIONS
     slot = np.where(side == 1, TF_CENTRE + rank, TF_CENTRE - rank)
 
     # occurrences kept: at most TF_MAX_OCC per smORF
-    rng = np.random.default_rng(FOREST_SEED)
-    shuffled = rng.permutation(len(d.occ_smorf))
+    shuffled = np.random.default_rng(FOREST_SEED).permutation(len(d.occ_smorf))
     by = shuffled[np.argsort(d.occ_smorf[shuffled], kind="stable")]
     sm = d.occ_smorf[by]
-    first = np.searchsorted(sm, sm)
-    keep_occ = np.sort(by[np.arange(len(by)) - first < TF_MAX_OCC])
+    keep_occ = np.sort(by[np.arange(len(by)) - np.searchsorted(sm, sm) < TF_MAX_OCC])
     row_of = np.full(len(d.occ_smorf), -1, dtype=np.int64)
     row_of[keep_occ] = np.arange(len(keep_occ))
     use &= row_of[occ] >= 0
-    row = row_of[occ[use]]
-    s = slot[use]
+    row, s = row_of[occ[use]], slot[use]
 
+    # COG ID tokens: the common COG IDs get their own token
     cogs = info["cog"].to_numpy()
     counts = Counter(cogs[use].tolist())
     counts.pop("", None)
@@ -1428,19 +1473,21 @@ def occurrence_tokens(d):
     letters = np.zeros((n_rows, TF_SLOTS, d.n_cats), dtype=np.float16)
     ent = d.nb["ent"]
     ok = use[ent]
-    np.add.at(letters, (row_of[occ[ent[ok]]], slot[ent[ok]], d.nb["code"][ok]), (1 / d.nb["ncat"][ok]).astype(np.float16))
+    np.add.at(letters, (row_of[occ[ent[ok]]], slot[ent[ok]], d.nb["code"][ok]),
+              (1 / d.nb["ncat"][ok]).astype(np.float16))
     d.cache["tokens"] = dict(smorf=d.occ_smorf[keep_occ], cog=cog, num=num, letters=letters, n_vocab=len(vocab) + 5)
     print(f"    (transformer input: {n_rows:,} occurrences of {len(np.unique(d.occ_smorf[keep_occ])):,} smORFs, "
           f"{len(vocab):,} COG IDs in the vocabulary, built in {time.time() - t:.1f}s)", flush=True)
     return d.cache["tokens"]
 
 
-def transformer_class():
+def new_transformer(n_vocab, n_cats, dev):
+    """A fresh neighbourhood transformer (same start every time)"""
     import torch
     from torch import nn
 
     class NeighbourhoodTransformer(nn.Module):
-        def __init__(self, n_vocab, n_cats):
+        def __init__(self):
             super().__init__()
             self.cog = nn.Embedding(n_vocab, TF_DIM, padding_idx=TF_PAD)
             self.letters = nn.Linear(n_cats, TF_DIM, bias=False)
@@ -1457,13 +1504,21 @@ def transformer_class():
             x = self.cog(cog) + self.letters(letters) + self.num(num) + self.pos.weight
             return self.norm(self.encoder(x, src_key_padding_mask=cog == TF_PAD))
 
-    return NeighbourhoodTransformer
+    torch.manual_seed(FOREST_SEED)
+    model = NeighbourhoodTransformer().to(dev)
+    return model, torch.optim.AdamW(model.parameters(), lr=TF_LR, weight_decay=0.01)
 
 
 def tf_batch(tok, rows, dev):
     import torch
     return (torch.from_numpy(tok["cog"][rows]).to(dev), torch.from_numpy(tok["letters"][rows].astype(np.float32)).to(dev),
             torch.from_numpy(tok["num"][rows]).to(dev))
+
+
+def train_step(opt, loss):
+    opt.zero_grad()
+    loss.backward()
+    opt.step()
 
 
 def tf_pretrained(d):
@@ -1473,10 +1528,9 @@ def tf_pretrained(d):
     if "tf pretrained" in d.cache:
         return d.cache["tf pretrained"]
     import torch
+    import torch.nn.functional as F
     tok, dev = occurrence_tokens(d), torch_device()
-    torch.manual_seed(FOREST_SEED)
-    model = transformer_class()(tok["n_vocab"], d.n_cats).to(dev)
-    opt = torch.optim.AdamW(model.parameters(), lr=TF_LR, weight_decay=0.01)
+    model, opt = new_transformer(tok["n_vocab"], d.n_cats, dev)
     rng = np.random.default_rng(FOREST_SEED)
     t = time.time()
     model.train()
@@ -1491,10 +1545,8 @@ def tf_pretrained(d):
             target = cog[hide]
             cog = cog.masked_fill(hide, TF_MASK)
             letters = letters.masked_fill(hide[..., None], 0)
-            loss = nn_functional().cross_entropy(model.mlm(model(cog, letters, num)[hide]), target)
-            opt.zero_grad()
-            loss.backward()
-            opt.step()
+            loss = F.cross_entropy(model.mlm(model(cog, letters, num)[hide]), target)
+            train_step(opt, loss)
             total, n = total + loss.item(), n + 1
         print(f"    (pre-training epoch {epoch + 1}/{TF_PRETRAIN_EPOCHS}: loss {total / max(n, 1):.3f}, "
               f"{time.time() - t:.0f}s)", flush=True)
@@ -1502,23 +1554,20 @@ def tf_pretrained(d):
     return d.cache["tf pretrained"]
 
 
-def nn_functional():
-    import torch.nn.functional as F
-    return F
-
-
 def tf_fit_predict(d, tok, k, train, test, allowed, pretrained, dev):
     """Fine-tune on the occurrences of the train smORFs (each smORF weighs 1,
     shared by its occurrences; target = its known categories, equal shares);
     return test smORFs x categories (mean over their occurrences)"""
     import torch
-    F = nn_functional()
-    torch.manual_seed(FOREST_SEED)
-    model = transformer_class()(tok["n_vocab"], d.n_cats).to(dev)
+    import torch.nn.functional as F
+    model, opt = new_transformer(tok["n_vocab"], d.n_cats, dev)
     if pretrained is not None:
         model.load_state_dict(pretrained)
-    opt = torch.optim.AdamW(model.parameters(), lr=TF_LR, weight_decay=0.01)
     block = torch.from_numpy(~allowed).to(dev)
+
+    def logits(rows):  # excluded categories are never predicted
+        return model.head(model(*tf_batch(tok, rows, dev))[:, TF_CENTRE]).masked_fill(block, -1e4)
+
     in_train = np.zeros(d.n, dtype=bool)
     in_train[train[k[train].any(axis=1)]] = True
     rows = np.flatnonzero(in_train[tok["smorf"]])
@@ -1531,13 +1580,9 @@ def tf_fit_predict(d, tok, k, train, test, allowed, pretrained, dev):
         for b in range(0, len(order), TF_BATCH):
             r = order[b:b + TF_BATCH]
             sm = tok["smorf"][r]
-            logits = model.head(model(*tf_batch(tok, r, dev))[:, TF_CENTRE]).masked_fill(block, -1e4)
             y = torch.from_numpy(target[sm]).to(dev)
             w = torch.from_numpy((1.0 / n_occ[sm]).astype(np.float32)).to(dev)
-            loss = (-(y * F.log_softmax(logits, dim=1)).sum(1) * w).sum() / w.sum()
-            opt.zero_grad()
-            loss.backward()
-            opt.step()
+            train_step(opt, (-(y * F.log_softmax(logits(r), dim=1)).sum(1) * w).sum() / w.sum())
     model.eval()
     in_test = np.zeros(d.n, dtype=bool)
     in_test[test] = True
@@ -1546,15 +1591,12 @@ def tf_fit_predict(d, tok, k, train, test, allowed, pretrained, dev):
     with torch.inference_mode():
         for b in range(0, len(rows), 8 * TF_BATCH):
             r = rows[b:b + 8 * TF_BATCH]
-            logits = model.head(model(*tf_batch(tok, r, dev))[:, TF_CENTRE]).masked_fill(block, -1e4)
-            np.add.at(prob, tok["smorf"][r], F.softmax(logits.float(), dim=1).cpu().numpy())
+            np.add.at(prob, tok["smorf"][r], F.softmax(logits(r).float(), dim=1).cpu().numpy())
     return prob / np.maximum(np.bincount(tok["smorf"][rows], minlength=d.n), 1)[:, None]
 
 
 def tf_probabilities(d, exclude=(), split="grouped5", pretrain=True):
-    """smORF x category, as ml_probabilities: each fold by a transformer
-    fine-tuned on the other folds, unannotated smORFs by one fine-tuned on
-    all annotated smORFs. Excluded categories are never predicted. Cached."""
+    """smORF x category, as ml_probabilities but with the transformer. Cached."""
     key = ("tf", tuple(exclude), split, pretrain)
     if key not in d.cache:
         t = time.time()
@@ -1562,10 +1604,7 @@ def tf_probabilities(d, exclude=(), split="grouped5", pretrain=True):
         pretrained = tf_pretrained(d) if pretrain else None
         k = known_matrix(d, exclude)
         allowed = ~d.excluded(np.arange(d.n_cats), exclude)
-        fold = folds(d, split)
-        parts = [np.flatnonzero(fold == f) for f in range(int(fold.max()) + 1)]
-        runs = [(np.concatenate(parts[:f] + parts[f + 1:]), parts[f]) for f in range(len(parts))]
-        runs.append((np.concatenate(parts), np.flatnonzero(fold < 0)))
+        runs = fold_runs(folds(d, split))
         prob = np.zeros((d.n, d.n_cats))
         for train, test in runs:
             if len(train) and len(test):
@@ -1583,10 +1622,10 @@ def neighbourhood_transformer(d, exclude=(), cutoff=None, split="grouped5", pret
     return from_probabilities(d, tf_probabilities(d, exclude, split, pretrain), cutoff)
 
 
-# ------------------------------------------------------------ the rules ----
+# ==== 9. The list of rules ===================================================
 
 CATS = (("all categories", ()), ("excluding S and R", SR))
-CURVE = {"flat": "flat", "linear": "linear", "steeper": "steeper", "very_steep": "very steep"}
+CUTS = (None, 50, 60, 70, 80, 90)
 HALVES = "(each half predicted by a model trained on the other half)"
 GROUPED = ("each half predicted by a model trained on the other half (related smORFs kept in the same half: "
            "same target gene or neighbourhood similarity >= 0.9)")
@@ -1596,15 +1635,25 @@ FOLD5_VOTE = "only smORFs of the other four fifths vote (related smORFs kept in 
 STACK_TEXT = (" plus the vote of the 25 smORFs with the most similar neighbourhoods (COG IDs within 3 genes; "
               "training smORFs only, never related ones)")
 ENSEMBLE_TEXT = "average of random forest, gradient boosting, extra trees, logistic regression and neural network"
-CUTS = (None, 50, 60, 70, 80, 90)
+MODEL_TEXT = {"forest": "random forest", "ensemble": ENSEMBLE_TEXT, **ML_MODELS}
 
 
 def need(cut):
     return f", predict only if confidence >= {cut}%" if cut else ""
 
 
+def ml_rule(model):
+    """(function, settings) of an ML model name, "forest" or "ensemble" """
+    if model == "ensemble":
+        return ml_ensemble, {}
+    if model == "forest":
+        return random_forest, {}
+    return ml_model, {"model": model}
+
+
 def build_combinations(d):
-    """All rules: id, group, rule, fn, settings, exclude. IDs follow the order."""
+    """All rules: id, group, rule, fn, settings, exclude. IDs follow the order,
+    so new rules go at the end."""
     combos = []
 
     def add(group, rule, fn, **settings):
@@ -1620,7 +1669,7 @@ def build_combinations(d):
     for n in (1, 2, 3, 4, 5):
         for curve in ("linear", "steeper", "flat", "very_steep"):
             if n > 1 or curve == "linear":  # 1 neighbour: same answer for every weighting
-                both("A. Weighted vote", f"{CURVE[curve]} weights, {n} neighbour(s)", weighted_vote,
+                both("A. Weighted vote", f"{curve.replace('_', ' ')} weights, {n} neighbour(s)", weighted_vote,
                      tail=" (ORIGINAL METHOD)" if curve == "linear" and n == 5 else "", curve=curve, n=n)
     # B. majority rule (10)
     for n, k in ((3, 2), (5, 3), (5, 4), (7, 5), (9, 6)):
@@ -1665,7 +1714,7 @@ def build_combinations(d):
     for f, (cname, ex) in zip((freq, freq_no_sr), CATS):
         if f:
             top = f.most_common(1)[0][0]
-            add("J. Control", f"always predict '{top}' (most common category), {cname}", control_always,
+            add("J. Control", f"always predict '{top}' (most common category), {cname}", always,
                 category=top, **({"exclude": ex} if ex else {}))
     if freq:
         cats, counts = zip(*freq.most_common())
@@ -1698,8 +1747,8 @@ def build_combinations(d):
              f"whole data, found in >= 2 genomes", enriched, n=n)
     # O. conservation-weighted vote (4)
     for curve, n in (("very_steep", 3), ("linear", 5)):
-        both("O. Conservation-weighted vote", f"{CURVE[curve]} weights, {n} neighbours, each category's vote "
-             f"times the share of genomes that have it", conserved_vote, curve=curve, n=n)
+        both("O. Conservation-weighted vote", f"{curve.replace('_', ' ')} weights, {n} neighbours, each "
+             f"category's vote times the share of genomes that have it", conserved_vote, curve=curve, n=n)
     # P. very steep cutoffs (8)
     for cut in (50, 60, 70, 80):
         both("P. Confidence cutoff (very steep)", f"very steep weights, 3 neighbours, predict only if winner has "
@@ -1818,14 +1867,11 @@ def build_combinations(d):
              f"{need(cut)}", ml_ensemble, cutoff=cut)
     # AP. the ML rules again with related smORFs in the same half; a big drop
     # from AE/AG/AN/AO means those scores were inflated (84)
-    for model, text in (("forest", "random forest"), ("extra_trees", ML_MODELS["extra_trees"]),
-                        ("boosting", ML_MODELS["boosting"]), ("logistic", ML_MODELS["logistic"]),
-                        ("knn", ML_MODELS["knn"]), ("mlp", ML_MODELS["mlp"]), ("ensemble", ENSEMBLE_TEXT)):
-        fn, s = ((ml_ensemble, {}) if model == "ensemble" else
-                 (random_forest, {}) if model == "forest" else (ml_model, {"model": model}))
+    for model in ("forest", "extra_trees", "boosting", "logistic", "knn", "mlp", "ensemble"):
+        fn, s = ml_rule(model)
         for cut in CUTS:
-            both("AP. Grouped halves", f"{text} on COG letters, strand and distance of 5 genes per side, "
-                 f"{GROUPED}{need(cut)}", fn, **s, cutoff=cut, split="grouped")
+            both("AP. Grouped halves", f"{MODEL_TEXT[model]} on COG letters, strand and distance of 5 genes per "
+                 f"side, {GROUPED}{need(cut)}", fn, **s, cutoff=cut, split="grouped")
     # AQ. random forest on COG letters only, grouped halves (12)
     for cut in CUTS:
         both("AQ. Grouped halves, COG letters only", f"random forest on COG letters only (no strand, no distance) "
@@ -1841,13 +1887,11 @@ def build_combinations(d):
     # neighbour vote (COG IDs) of the training smORFs as features (36)
     for group, stack, extra in (("AS. Grouped 5-fold", False, ""),
                                 ("AT. Stacked (ML + neighbour vote), grouped 5-fold", True, STACK_TEXT)):
-        for model, text in (("forest", "random forest"), ("extra_trees", ML_MODELS["extra_trees"]),
-                            ("ensemble", ENSEMBLE_TEXT)):
-            fn, s = ((ml_ensemble, {}) if model == "ensemble" else
-                     (random_forest, {}) if model == "forest" else (ml_model, {"model": model}))
+        for model in ("forest", "extra_trees", "ensemble"):
+            fn, s = ml_rule(model)
             for cut in CUTS:
-                both(group, f"{text} on COG letters, strand and distance of 5 genes per side{extra}, {FOLD5}"
-                     f"{need(cut)}", fn, **s, cutoff=cut, split="grouped5", stack=stack)
+                both(group, f"{MODEL_TEXT[model]} on COG letters, strand and distance of 5 genes per side{extra}, "
+                     f"{FOLD5}{need(cut)}", fn, **s, cutoff=cut, split="grouped5", stack=stack)
     # AU. the smORF's own protein sequence only: ESM-2 embedding, no neighbours (36)
     esm_text = f"the smORF's ESM-2 protein embedding ({ESM_MODEL.split('/')[-1]}, {ESM_DIMS} PCA components)"
     for model in ("logistic", "extra_trees", "mlp"):
@@ -1855,11 +1899,11 @@ def build_combinations(d):
             both("AU. Protein language model (ESM-2)", f"{ML_MODELS[model]} on {esm_text}, no neighbours, "
                  f"{FOLD5}{need(cut)}", ml_model, model=model, cutoff=cut, split="grouped5", esm="only")
     # AV. AT (stacked) plus the ESM-2 embedding (24)
-    for model, text in (("extra_trees", ML_MODELS["extra_trees"]), ("ensemble", ENSEMBLE_TEXT)):
-        fn, s = (ml_ensemble, {}) if model == "ensemble" else (ml_model, {"model": model})
+    for model in ("extra_trees", "ensemble"):
+        fn, s = ml_rule(model)
         for cut in CUTS:
-            both("AV. Stacked + ESM-2, grouped 5-fold", f"{text} on COG letters, strand and distance of 5 genes "
-                 f"per side{STACK_TEXT} plus {esm_text}, {FOLD5}{need(cut)}", fn, **s, cutoff=cut,
+            both("AV. Stacked + ESM-2, grouped 5-fold", f"{MODEL_TEXT[model]} on COG letters, strand and distance "
+                 f"of 5 genes per side{STACK_TEXT} plus {esm_text}, {FOLD5}{need(cut)}", fn, **s, cutoff=cut,
                  split="grouped5", stack=True, esm="add")
     # AW. neighbourhood transformer, with and without pre-training (24)
     for pretrain, text in ((True, "pre-trained on all smORFs by guessing hidden COG IDs, then fine-tuned"),
@@ -1871,17 +1915,16 @@ def build_combinations(d):
                  pretrain=pretrain)
     # AX. ESM-2 only (AU, neural network), but where it is unsure the
     # neighbourhood decides: AT stacked ensemble (no ESM-2) or AV (with) (12)
-    esm_only = (ml_model, dict(model="mlp", split="grouped5", esm="only"))
-    for fallback, text in (((ml_ensemble, dict(split="grouped5", stack=True)),
+    esm_only = dict(model="mlp", split="grouped5", esm="only")
+    for fallback, text in ((dict(split="grouped5", stack=True),
                             f"{ENSEMBLE_TEXT} on COG letters, strand and distance of 5 genes per side{STACK_TEXT}"),
-                           ((ml_ensemble, dict(split="grouped5", stack=True, esm="add")),
-                            f"the same ensemble plus {esm_text}")):
+                           (dict(split="grouped5", stack=True, esm="add"), f"the same ensemble plus {esm_text}")):
         for below in (50, 60, 70):
             for cname, ex in CATS:
                 add("AX. ESM-2, neighbourhood when unsure", f"{ML_MODELS['mlp']} on {esm_text}; where its "
                     f"confidence is < {below}%, {text} predicts instead, {FOLD5}, {cname}", switch, exclude=ex,
-                    first=(esm_only[0], dict(esm_only[1], exclude=ex)),
-                    second=(fallback[0], dict(fallback[1], exclude=ex)), below=below)
+                    first=(ml_model, dict(esm_only, exclude=ex)),
+                    second=(ml_ensemble, dict(fallback, exclude=ex)), below=below)
     # AY. the COG ID (not category) most conserved near the smORF across its
     # contigs, any position within n genes; no training, so no folds (16)
     for n in (3, 5):
@@ -1893,13 +1936,13 @@ def build_combinations(d):
     return combos
 
 
-# --------------------------------------------------- predict, evaluate ----
+# ==== 10. Predict and evaluate ===============================================
 
-def pct(a, b):
-    return f"{a / b * 100:.1f}" if b else ""
+COV = "Coverage (% of annotated smORFs evaluated)"
 
 
 def predict(d, combos, save=True):
+    """Run every rule on all smORFs"""
     preds, pcts = {}, {}
     for c in combos:
         t = time.time()
@@ -1929,10 +1972,9 @@ def evaluate(d, combos, preds, pcts, save=True):
         made = p < d.n_cats
         ev = made & k.any(axis=1)
         ok = ev & k[np.arange(len(p)), np.minimum(p, d.n_cats - 1)]
-        tier = np.select([~(s < low - PCT_TOLERANCE) for _, low in TIERS], range(len(TIERS)), -1)  # NaN: top tier
+        tier = np.select([~(s < low - EPS) for _, low in TIERS], range(len(TIERS)), -1)  # NaN: top tier
         row = {"ID": c["id"], "Group": c["group"], "Rule": c["rule"], "Accuracy (%)": pct(ok.sum(), ev.sum()),
-               "Coverage (% of annotated smORFs evaluated)": pct(ev.sum(), annotated.sum()),
-               "smORFs predicted (% of all)": pct(made.sum(), len(p)),
+               COV: pct(ev.sum(), annotated.sum()), "smORFs predicted (% of all)": pct(made.sum(), len(p)),
                "Evaluated (n)": int(ev.sum()), "Correct (n)": int(ok.sum())}
         for i, (t, _) in enumerate(TIERS):
             row[f"{t} n"] = int((ev & (tier == i)).sum())
@@ -1947,26 +1989,24 @@ def evaluate(d, combos, preds, pcts, save=True):
     for rank, r in enumerate(ranked, 1):
         r["Accuracy rank"] = rank
     if save:
-        cols = ["ID", "Accuracy rank", "Group", "Rule", "Accuracy (%)", "Coverage (% of annotated smORFs evaluated)",
-                "smORFs predicted (% of all)", "Evaluated (n)", "Correct (n)"] + \
-               [f"{t} {x}" for t, _ in TIERS for x in ("n", "accuracy (%)")]
+        cols = ["ID", "Accuracy rank", "Group", "Rule", "Accuracy (%)", COV, "smORFs predicted (% of all)",
+                "Evaluated (n)", "Correct (n)"] + [f"{t} {x}" for t, _ in TIERS for x in ("n", "accuracy (%)")]
         pl.DataFrame(rows).select(cols).write_csv("combinations_results.csv")
         pl.DataFrame(by_bin).write_csv("results_by_bin.csv")
 
-    cov = "Coverage (% of annotated smORFs evaluated)"
     print(f"\nAnnotated smORFs used for evaluation: {annotated.sum():,} of {d.n:,}")
     print("\nAll rules, most accurate first:")
     print(f"  {'rank':>4}  {'ID':4}  {'accuracy':>8}  {'coverage':>8}  {'evaluated':>9}  group: rule")
     for r in ranked:
-        print(f"  {r['Accuracy rank']:>4}  {r['ID']}  {r['Accuracy (%)']:>7}%  {r[cov]:>7}%  "
+        print(f"  {r['Accuracy rank']:>4}  {r['ID']}  {r['Accuracy (%)']:>7}%  {r[COV]:>7}%  "
               f"{r['Evaluated (n)']:>9,}  {r['Group']}: {r['Rule']}")
     orig = next((r for r in rows if "ORIGINAL" in r["Rule"] and "all categories" in r["Rule"]), None)
     if orig:
-        print(f"\nOriginal method ({orig['ID']}): accuracy {orig['Accuracy (%)']}%  coverage {orig[cov]}%")
+        print(f"\nOriginal method ({orig['ID']}): accuracy {orig['Accuracy (%)']}%  coverage {orig[COV]}%")
     return rows
 
 
-# -------------------------------------------------------------- report ----
+# ==== 11. Report (--report) ==================================================
 
 CONFIDENCE_STEPS = (0.0, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
 CALIBRATION_BINS = (0.0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.01)
@@ -1980,7 +2020,7 @@ def forest_report(d, out):
     for cname, ex in CATS:
         prob, k = ml_probabilities(d, "forest", ex), known_matrix(d, ex)
         conf = prob.max(axis=1)
-        pred = np.where(conf > 0, prob.argmax(axis=1), d.code("NO_EVIDENCE"))
+        pred, _ = from_probabilities(d, prob)
         made = (pred[test] < d.n_cats) & k[test].any(axis=1)
         right = made & k[test, np.minimum(pred[test], d.n_cats - 1)]
         c = conf[test]
@@ -2006,8 +2046,11 @@ def forest_report(d, out):
 
 
 def shown(v):
+    """A setting as text"""
     if isinstance(v, np.ndarray):
         return "divided by how common"
+    if isinstance(v, tuple) and len(v) == 2 and callable(v[0]):  # (method, settings) of agree/switch
+        return f"{v[0].__name__} {v[1]}"
     if isinstance(v, tuple):
         return ",".join(v) if all(isinstance(x, str) for x in v) and v else ("none" if not v else str(v))
     return str(v)
@@ -2016,7 +2059,6 @@ def shown(v):
 def one_factor_report(combos, rows, out):
     """Every pair of rules (same method) differing in exactly one setting, with
     the change in accuracy and coverage, summarised per setting"""
-    cov = "Coverage (% of annotated smORFs evaluated)"
     res = {r["ID"]: r for r in rows if r["Accuracy (%)"]}
 
     def full(c):  # settings with the function's defaults filled in
@@ -2045,13 +2087,13 @@ def one_factor_report(combos, rows, out):
                 f = diff[0]
                 (ca, va), (cb, vb) = (ci, fi.get(f)), (cj, fj.get(f))
                 if (isinstance(va, (int, float)) and isinstance(vb, (int, float)) and va > vb) or \
-                        (vb is None and va is not None):
+                        (vb is None and va is not None):  # A = the smaller (or no) setting
                     (ca, va), (cb, vb) = (cb, vb), (ca, va)
                 ra, rb = res[ca["id"]], res[cb["id"]]
                 pairs.append({"method": fn, "setting": f, "from": shown(va), "to": shown(vb),
                               "rule A": ca["id"], "rule B": cb["id"],
                               "accuracy A": float(ra["Accuracy (%)"]), "accuracy B": float(rb["Accuracy (%)"]),
-                              "coverage A": float(ra[cov]), "coverage B": float(rb[cov])})
+                              "coverage A": float(ra[COV]), "coverage B": float(rb[COV])})
     out.append("\n2. ONE FACTOR AT A TIME: rule pairs that differ in exactly one setting (all annotated smORFs)")
     if not pairs:
         out.append("  no pairs")
@@ -2079,48 +2121,41 @@ def report(d, combos, rows):
     print("\n" + "\n".join(out[:40]) + "\n  ... (all in report.txt)", flush=True)
 
 
-def option(argv, name):
-    """Value after name (removed from argv), or None"""
-    if name not in argv:
-        return None
-    i = argv.index(name)
-    if i + 1 >= len(argv):
-        sys.exit(f"{name} needs a value\n{__doc__}")
-    value = argv[i + 1]
-    del argv[i:i + 2]
-    return value
-
+# ==== 12. Command line =======================================================
 
 def main():
-    argv = sys.argv[1:]
-    only, fasta = option(argv, "--only"), option(argv, "--fasta") or os.environ.get("SMORF_FASTA", "")
-    clusters = option(argv, "--clusters") or ""
-    args = [a for a in argv if a not in ("--save", "--report")]
-    save, with_report = "--save" in argv, "--report" in argv
-    if len(args) != 1:
-        sys.exit(__doc__)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("db", help="smorf_neighbourhoods.sqlite")
+    ap.add_argument("--save", action="store_true", help="save the prediction and result files")
+    ap.add_argument("--report", action="store_true", help="also write report.txt and its tables")
+    ap.add_argument("--only", help="comma-separated groups (e.g. AU) and/or rule IDs (e.g. C027)")
+    ap.add_argument("--fasta", default=os.environ.get("SMORF_FASTA", ""), help="smORF protein FASTA for ESM-2")
+    ap.add_argument("--clusters", default="", help="MMseqs2 cluster TSV for the grouped 5-fold split")
+    args = ap.parse_args()
+
     t0 = time.time()
-    d = load_db(args[0])
-    d.fasta, d.clusters = fasta, clusters
+    d = load_db(args.db)
+    d.fasta, d.clusters = args.fasta, args.clusters
     print(f"Loaded {d.n:,} smORFs in {time.time() - t0:.1f}s", flush=True)
     combos = build_combinations(d)
-    if only:
-        wanted = {w.strip() for w in only.split(",") if w.strip()}
+    if args.only:
+        wanted = {w.strip() for w in args.only.split(",") if w.strip()}
         combos = [c for c in combos if c["id"] in wanted or c["group"].split(".")[0] in wanted]
         if not combos:
-            sys.exit(f"--only {only}: no such groups or rules")
-        print(f"--only {only}: {len(combos)} rules", flush=True)
+            ap.exit(1, f"--only {args.only}: no such groups or rules\n")
+        print(f"--only {args.only}: {len(combos)} rules", flush=True)
+
     print(f"\nPART 1 - PREDICT: {len(combos)} rules on all smORFs", flush=True)
-    preds, pcts = predict(d, combos, save)
+    preds, pcts = predict(d, combos, args.save)
     print("\nPART 2 - EVALUATE: annotated smORFs only", flush=True)
-    rows = evaluate(d, combos, preds, pcts, save)
-    if with_report:
+    rows = evaluate(d, combos, preds, pcts, args.save)
+    if args.report:
         print("\nPART 3 - REPORT", flush=True)
         report(d, combos, rows)
     print(f"\nDone in {(time.time() - t0) / 60:.1f} min."
-          + (" Saved predictions_all_smorfs.tsv, combinations_results.csv, results_by_bin.csv" if save
+          + (" Saved predictions_all_smorfs.tsv, combinations_results.csv, results_by_bin.csv" if args.save
              else " No files saved (add --save to save them).")
-          + (" Saved report.txt, random_forest_predictions.tsv, one_factor_comparisons.tsv" if with_report else ""))
+          + (" Saved report.txt, random_forest_predictions.tsv, one_factor_comparisons.tsv" if args.report else ""))
 
 
 if __name__ == "__main__":
