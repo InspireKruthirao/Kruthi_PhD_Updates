@@ -45,8 +45,28 @@ Per sample: short read 0.1-0.7% of genes with the full window (long read 71-88%)
 
 Short-read contigs carry almost no gene neighbourhood: half the genes are alone on their contig and 92% are cut by a contig end. The neighbourhood rules will have almost nothing to use, so short-read predictions would rest on ESM-2 (which the MAG test shows holds up when neighbours are lost, `../MAGs/`).
 
-## Next (after step 1)
+## Step 2: smORFs, gene table and eggNOG (same as long read)
 
-2. Gene catalogue and smORFs for the short-read assemblies (GMSC-mapper; eggNOG reused from the long-read catalogue where genes match)
+Each script is a copy of the long-read one with only paths and names changed.
+
+| Script | Copy of (long read) | What it does |
+|---|---|---|
+| `03_gmsc_mapper_sr.sh` + `submit_gmsc_mapper_sr.sh` | `../SmORF_Catalog/Run_GMSC_MAPPER.sh` | GMSC-mapper (`--tool diamond`, GMSC 90AA db) per sample, array job 30676861 |
+| `04_smorf_resource_sr.py` + `04_submit_smorf_resource_sr.sh` | `../SmORF_Catalog/Create_resource_files.py` | unique mapped smORFs with `US_SR_SM.100AA.*` IDs, origins (sample, contig, coordinates, strand), habitat/taxonomy (4 CPUs, 512 GB, 48 h as long read) |
+| `05_build_orf_catalog_sr.py` + `05_submit_orf_catalog_sr.sh` | `../Gene_Catalog/01_Build_urban_soil_orf_catalog.py` | gene table `UrbanSoil_SR.ORF.orig.tsv.xz` (`US_SR.ORF.*` IDs; ORF, sample, Prodigal ID, start, end, strand, partial) for the neighbourhoods |
+| `06_eggnog_array_sr.sh` + `06_submit_eggnog_sr.sh` | `egg_nog/eggnog2_array.sh` | eggNOG-mapper per sample (`-m diamond`, 12 CPUs, same eggNOG db copied to node-local disk, `--resume`); `bash 06_submit_eggnog_sr.sh s25` runs one sample |
+
+Only differences from long read: short-read paths and ID prefixes (`US_SR...`, so they never clash with long-read IDs; step 4 matches by sequence), GMSC-mapper's file name `predicted.filterd.smorf.faa`, gzipped Prodigal input (proteins unzipped to node-local disk before eggNOG). eggNOG is run on the short-read genes directly, as for long read, not transferred from the long-read catalogue.
+
+Not repeated: 100NT/95NT gene clustering and 90AA CD-HIT smORF clustering (the neighbourhood step does not read them).
+
+GMSC-mapper keeps only complete smORFs (`partial=00`) in both runs, so no partial filter is needed.
+
+Outputs: `/work/microbiome/users/kruthi/intermediate_results/urban_soil_short_read/` (`GMSC_mapper/<s>/`, `GMSC_mapper/SMORF_resource/`, `Gene_Catalog/`, `egg_nog/results/<s>/`).
+
+GMSC-mapper results (job 30676861, 15/12/2026): all 58 samples finished; 60.2 M smORFs predicted, 39.8 M (66%) aligned to GMSC; per sample 122 k (s25) to 1.91 M (s6) predicted.
+
+## Next
+
 3. Neighbourhood database (smORFs in >= 6 samples) and the same prediction rules, grouped 5-fold by 50% sequence clusters
 4. Match smORFs between long and short read by sequence: accuracy and coverage side by side
